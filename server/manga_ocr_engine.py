@@ -32,6 +32,47 @@ RE_KANA = re.compile(r"[\u3040-\u309f\u30a0-\u30ff]")
 RE_CJK = re.compile(r"[\u4e00-\u9fff]")
 RE_LATIN = re.compile(r"[A-Za-z]")
 RE_NOISE_ONLY = re.compile(r"^[\s\d.,;:!?()\[\]{}<>+\-*/=^_|~`@#$%&\"'\\…—–―・。「」『』【】《》、！？♡♪☆★]+$")
+RE_IMPOSSIBLE_VOICED_VOWEL = re.compile(r"[\u3099\u309a]|[あいうえおアイウエオ]゙")
+RE_REPEATED_BIGRAM = re.compile(r"(.{2,3})\1\1")
+
+
+def _is_margin_or_ocr_hallucination(
+    tbox: Tuple[float, float, float, float],
+    txt: str,
+    in_bubble: bool,
+    is_english_page: bool,
+    img_w: int,
+    img_h: int,
+) -> bool:
+    """
+    Filters out clipped magazine footer/header noise and known `Manga-OCR` screentone hallucinations
+    WITHOUT ever dropping valid interior speech bubbles.
+    """
+    if RE_IMPOSSIBLE_VOICED_VOWEL.search(txt) or RE_REPEATED_BIGRAM.search(txt):
+        return True
+    if in_bubble:
+        return False
+
+    # Outside bubbles on a Japanese page: skip pure ASCII/number stamps (`60cm`, `SINC`) so artwork stays untouched
+    if not is_english_page and not RE_KANA.search(txt) and not RE_CJK.search(txt):
+        return True
+
+    # Unbalanced parentheses outside bubbles is a classic Manga-OCR noise hallucination (e.g. `生徒(室)英語)――!!`)
+    open_p = txt.count("(") + txt.count("（")
+    close_p = txt.count(")") + txt.count("）")
+    if (open_p + close_p) > 0 and open_p != close_p:
+        return True
+
+    # Tiny text boxes physically clipped against the top/bottom/side scan boundary (magazine footers/page numbers)
+    tw = max(1.0, tbox[2] - tbox[0])
+    th = max(1.0, tbox[3] - tbox[1])
+    touches_top_or_bottom = (tbox[3] >= img_h - max(6.0, img_h * 0.008)) or (tbox[1] <= max(5.0, img_h * 0.006))
+    touches_side = (tbox[0] <= 3.0) or (tbox[2] >= img_w - 3.0)
+    if touches_top_or_bottom and min(tw, th) < max(30.0, min(img_w, img_h) * 0.042):
+        return True
+    if touches_side and max(tw, th) < max(36.0, min(img_w, img_h) * 0.045):
+        return True
+    return False
 
 VISION_FILES = [
     ("ogkalu/comic-text-and-bubble-detector", "detector_int8.onnx", "detector_int8.onnx"),
@@ -961,7 +1002,10 @@ class MangaVisionEngine:
                 if cx2 <= cx1 + 8 or cy2 <= cy1 + 8:
                     cx1, cy1 = max(0, int(tbox[0])), max(0, int(tbox[1]))
                     cx2, cy2 = min(w, int(tbox[2])), min(h, int(tbox[3]))
-            crops.append(img.crop((cx1, cy1, cx2, cy2)))
+            raw_crop = img.crop((cx1, cy1, cx2, cy2))
+            # Pad crop with neutral white margin so border-touching strokes aren't clipped by ViT 16x16 edge patches
+            from PIL import ImageOps
+            crops.append(ImageOps.expand(raw_crop, border=8, fill=(255, 255, 255)))
             rx1 = max(0.0, tbox[0] - tw_box * 0.08)
             ry1 = max(0.0, tbox[1] - th_box * 0.04)
             rx2 = min(float(w), tbox[2] + tw_box * 0.08)
@@ -1020,6 +1064,8 @@ class MangaVisionEngine:
             if not cleaned or RE_NOISE_ONLY.match(cleaned):
                 continue
             if len(cleaned) == 1 and not (RE_KANA.match(cleaned) or RE_CJK.match(cleaned)):
+                continue
+            if _is_margin_or_ocr_hallucination(tbox, cleaned, bbox is not None, is_english_page, w, h):
                 continue
             tw_raw = max(1.0, tbox[2] - tbox[0])
             th_raw = max(1.0, tbox[3] - tbox[1])

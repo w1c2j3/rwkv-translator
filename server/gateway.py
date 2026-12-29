@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
-from data_glossary import DEFAULT_ACADEMIC_GLOSSARY, DEFAULT_JA_MANGA_GLOSSARY
+from data_glossary import DEFAULT_ACADEMIC_GLOSSARY, DEFAULT_JA_MANGA_GLOSSARY, EXACT_JA_INTERJECTIONS
 from manga_ocr_engine import MangaVisionEngine, decode_data_url_or_base64
 
 GATEWAY_VERSION = "1.2.0"
@@ -1007,7 +1007,7 @@ def make_handler(
                     img_qual = 86
 
                 img_sha = hashlib.sha256(img_bytes).hexdigest()
-                cache_tag = f"v12_hd_scanlation_{out_fmt}" if render_image else "v12_hd_boxes"
+                cache_tag = f"v12_pro_scanlation_{out_fmt}" if render_image else "v12_pro_boxes"
                 img_cache_key = f"__manga_img_{cache_tag}__:{img_sha}"
                 cached_img = cache.get(img_cache_key, f"{target_lang}:{src_lang}", custom_gloss)
                 if cached_img is not None:
@@ -1039,18 +1039,85 @@ def make_handler(
                 eff_page_lang = "ja" if v_meta.get("lang") == "ja" else "en"
                 eff_route = "ja_acg" if eff_page_lang == "ja" else "en_academic_web"
                 try:
-                    if eff_page_lang == "ja" and len(bubbles) <= 16:
-                        # Sequential reading-order dialogue chaining so every bubble sees preceding bubbles' Q&A context!
+                    if eff_page_lang == "ja" and len(bubbles) <= 18:
+                        # Sequential reading-order dialogue chaining + split-sentence double-bubble joint translation!
                         rolling_ctx = [
                             c for c in (prev_ctx if isinstance(prev_ctx, list) else [])
                             if isinstance(c, dict) and c.get("src") and c.get("tgt")
                         ][-3:]
-                        t_items = []
+                        t_items: List[dict] = []
                         mt_ms = 0.0
-                        for b in bubbles:
+                        page_h = max(1.0, float(v_meta.get("height") or 1200.0))
+
+                        def _can_join_split_bubbles(b1: dict, b2: dict) -> bool:
+                            if not (b1.get("in_bubble") and b2.get("in_bubble")):
+                                return False
+                            s1 = (b1.get("src_text") or "").strip()
+                            s2 = (b2.get("src_text") or "").strip()
+                            if not (2 <= len(s1) <= 18 and 2 <= len(s2) <= 28):
+                                return False
+                            if s1 in EXACT_JA_INTERJECTIONS or s2 in EXACT_JA_INTERJECTIONS:
+                                return False
+                            if s1[-1] in ".!?。！？…―—~～」』）)":
+                                return False
+                            cont_endings = ("に", "は", "が", "を", "で", "て", "と", "も", "へ", "ば", "の", "から", "けど", "なら", "し", "、")
+                            if not s1.endswith(cont_endings):
+                                return False
+                            tb1 = b1.get("text_box_px") or [0, 0, 0, 0]
+                            tb2 = b2.get("text_box_px") or [0, 0, 0, 0]
+                            cy1 = 0.5 * (tb1[1] + tb1[3])
+                            cy2 = 0.5 * (tb2[1] + tb2[3])
+                            return abs(cy1 - cy2) <= page_h * 0.36
+
+                        bi = 0
+                        while bi < len(bubbles):
+                            b = bubbles[bi]
+                            s_cur = (b.get("src_text") or "").strip()
+
+                            # 1. Exact short manga reaction interjections (`…へぇ` -> `……哦？`, `ふっ` -> `呵`)
+                            if target_lang == "zh" and s_cur in EXACT_JA_INTERJECTIONS:
+                                tr_fixed = EXACT_JA_INTERJECTIONS[s_cur]
+                                t_items.append({"id": b["id"], "translation": tr_fixed, "route": "ja"})
+                                rolling_ctx.append({"src": s_cur, "tgt": tr_fixed})
+                                bi += 1
+                                continue
+
+                            # 2. Split-sentence double bubble (e.g. `ならばその身に` + `重き一撃刻んでくれよう`)
+                            if target_lang == "zh" and bi + 1 < len(bubbles) and _can_join_split_bubbles(b, bubbles[bi + 1]):
+                                b_next = bubbles[bi + 1]
+                                s_next = (b_next.get("src_text") or "").strip()
+                                s_clean1 = s_cur.rstrip("、")
+                                joint_src = f"{s_clean1}、{s_next}"
+                                joint_seg = [{
+                                    "id": b["id"],
+                                    "text": joint_src,
+                                    "prev_context": list(rolling_ctx[-3:]) if rolling_ctx else None,
+                                }]
+                                j_items, j_ms = translate_segments_core(
+                                    client=client,
+                                    cache=cache,
+                                    segments=joint_seg,
+                                    req_route=eff_route,
+                                    target_lang=target_lang,
+                                    domain_hint=domain_hint,
+                                    page_lang=eff_page_lang,
+                                    custom_gloss=custom_gloss,
+                                )
+                                mt_ms += j_ms
+                                j_tr = (j_items[0].get("translation") or "").strip()
+                                split_m = re.split(r"[，,；]", j_tr, maxsplit=1)
+                                if len(split_m) == 2 and len(split_m[0].strip()) >= 2 and len(split_m[1].strip()) >= 2:
+                                    p1, p2 = split_m[0].strip(), split_m[1].strip()
+                                    t_items.append({"id": b["id"], "translation": p1, "route": "ja"})
+                                    t_items.append({"id": b_next["id"], "translation": p2, "route": "ja"})
+                                    rolling_ctx.append({"src": joint_src, "tgt": j_tr})
+                                    bi += 2
+                                    continue
+
+                            # 3. Standard single bubble with rolling page dialogue context
                             one_seg = [{
                                 "id": b["id"],
-                                "text": b["src_text"],
+                                "text": s_cur,
                                 "prev_context": list(rolling_ctx[-3:]) if rolling_ctx else None,
                             }]
                             sub_items, sub_ms = translate_segments_core(
@@ -1066,8 +1133,9 @@ def make_handler(
                             mt_ms += sub_ms
                             tr_one = sub_items[0]
                             t_items.append(tr_one)
-                            if b["src_text"] and tr_one.get("translation"):
-                                rolling_ctx.append({"src": b["src_text"], "tgt": tr_one["translation"]})
+                            if s_cur and tr_one.get("translation"):
+                                rolling_ctx.append({"src": s_cur, "tgt": tr_one["translation"]})
+                            bi += 1
                         mt_ms = round(mt_ms, 1)
                     else:
                         segs = [

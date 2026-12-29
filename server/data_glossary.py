@@ -71,6 +71,9 @@ DEFAULT_ACADEMIC_GLOSSARY: List[Tuple[str, str]] = [
 
 # High-precision Japanese manga, doujinshi & colloquial slang glossary (longest-first)
 DEFAULT_JA_MANGA_GLOSSARY: List[Tuple[str, str]] = [
+    ("算段は出来た", "准备已经就绪"),
+    ("算段はできた", "准备已经就绪"),
+    ("苛烈極まる", "激烈至极"),
     ("いじめっ子", "霸凌者"),
     ("いじめつ子", "霸凌者"),
     ("カツアゲ", "敲诈勒索"),
@@ -80,6 +83,9 @@ DEFAULT_JA_MANGA_GLOSSARY: List[Tuple[str, str]] = [
     ("うっせぇな", "少啰嗦"),
     ("うっせー", "少啰嗦"),
     ("うるせー", "吵死了"),
+    ("お転婆", "野丫头"),
+    ("その身に", "在你身上"),
+    ("肉弾戦", "肉弹战"),
     ("寝取られ", "被NTR"),
     ("寝取った", "睡走了"),
     ("寝とった", "睡走了"),
@@ -92,3 +98,26 @@ DEFAULT_JA_MANGA_GLOSSARY: List[Tuple[str, str]] = [
     ("生ハメ", "无套插入"),
     ("童貞", "处男"),
 ]
+
+# Standalone short manga reaction interjections whose nuance gets lost without panel facial cues
+EXACT_JA_INTERJECTIONS = {
+    "…へぇ": "……哦？",
+    "…へえ": "……哦？",
+    "……へぇ": "……哦？",
+    "……へえ": "……哦？",
+    "へぇ…": "哦……？",
+    "へえ…": "哦……？",
+    "へぇ": "哦？",
+    "…ほう": "……哦？",
+    "ほう…": "哦……？",
+    "ふっ": "呵",
+    "フッ": "呵",
+    "…ふっ": "……呵",
+    "…フッ": "……呵",
+    "ちっ": "啧",
+    "チッ": "啧",
+    "…ちっ": "……啧",
+    "…チッ": "……啧",
+    "…ふーん": "……是吗",
+    "ふーん…": "是吗……",
+}

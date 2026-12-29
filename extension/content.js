@@ -964,6 +964,7 @@
       const origSrcset = el.getAttribute("srcset") || "";
       const blobUrl = dataUrlToBlobUrl(translatedDataUrl);
       el.dataset.rwkvMangaSwapping = "1";
+      el.dataset.rwkvMangaBaked = "1";
       // Lock exact rendered CSS pixel width so replacing <img src> NEVER shrinks or shifts layout on the page!
       if (renderedW >= 120) {
         el.style.width = `${renderedW}px`;
@@ -983,6 +984,7 @@
     }
     if (el.tagName === "CANVAS") {
       const blobUrl = dataUrlToBlobUrl(translatedDataUrl);
+      el.dataset.rwkvMangaBaked = "1";
       await drawDataUrlOntoCanvas(el, blobUrl);
       return {
         mode: "baked_canvas",
@@ -1018,12 +1020,14 @@
     if (!st) return;
     if (st.mode === "baked_img" && el.tagName === "IMG") {
       el.dataset.rwkvMangaSwapping = "1";
+      delete el.dataset.rwkvMangaBaked;
       if (st.origSrcset) el.setAttribute("srcset", st.origSrcset);
       if (st.origSrc) el.src = st.origSrc;
       el.style.width = st.origInlineWidth || "";
       el.style.height = st.origInlineHeight || "";
       setTimeout(() => { delete el.dataset.rwkvMangaSwapping; }, 80);
     } else if (st.mode === "baked_canvas" && el.tagName === "CANVAS" && st.origCanvasDataUrl) {
+      delete el.dataset.rwkvMangaBaked;
       drawDataUrlOntoCanvas(el, st.origCanvasDataUrl).catch(() => {});
     }
     if (st.translatedBlobUrl) {
@@ -1138,6 +1142,7 @@
   function enqueueMangaElement(rawEl) {
     const el = resolveComicTarget(rawEl);
     if (!el || !isEligibleComicElement(el)) return;
+    if (el.dataset && el.dataset.rwkvMangaBaked === "1") return;
     const st = mangaStates.get(el);
     if (st && (st.status === "loading" || st.status === "done")) return;
     if (!mangaQueue.includes(el)) {
@@ -1155,6 +1160,7 @@
     document.querySelectorAll("img, canvas").forEach((raw) => {
       const target = resolveComicTarget(raw);
       if (!target || mangaStates.has(target)) return;
+      if (target.dataset && target.dataset.rwkvMangaBaked === "1") return;
       if (isEligibleComicElement(target)) {
         mangaObserver.observe(target);
         count += 1;
