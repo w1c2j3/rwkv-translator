@@ -18,6 +18,23 @@
 
 ---
 
+## 实机效果演示（Demo Showcase）
+
+### 1. 生肉日漫 & 彩漫浏览器内原位擦字 + 竖排镶字（`Alt + M` / 右上角 `漫译` / 手机悬浮球）
+<p align="center">
+  <img src="assets/demo_manga_bw.jpg" alt="RWKV-7 黑白日漫原位擦字竖排镶字对比" width="96%" />
+</p>
+<p align="center">
+  <img src="assets/demo_manga_color.jpg" alt="RWKV-7 全彩多气泡上下文串联翻译与无痕镶字对比" width="96%" />
+</p>
+
+### 2. 学术论文与英文网页零破坏双语秒翻（`Alt + A`，100% 保留公式与超链接标签）
+<p align="center">
+  <img src="assets/demo_arxiv_bilingual.jpg" alt="RWKV-7 arXiv 学术网页双语对照演示" width="96%" />
+</p>
+
+---
+
 ## 1. 一键安装与长期后台运行（支持纯原生 Windows 与 Linux）
 
 ### 方式 A：纯原生 Windows（完全不依赖 WSL，无黑框后台常驻）

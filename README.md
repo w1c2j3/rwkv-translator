@@ -18,6 +18,23 @@ A private, zero-KV-cache, ultra-high-concurrency **RWKV-7 `1.5B` (`BlinkDL/rwkv7
 
 ---
 
+## Live Demo Showcase
+
+### 1. In-Browser Raw Manga & Webcomic Pixel Erasure + Vertical Scanlation Typesetting (`Alt + M` / Touch Floating Ball)
+<p align="center">
+  <img src="assets/demo_manga_bw.jpg" alt="RWKV-7 B&W Manga Raw vs In-Place Vertical Scanlation" width="96%" />
+</p>
+<p align="center">
+  <img src="assets/demo_manga_color.jpg" alt="RWKV-7 Full-Color Multi-Bubble Context-Chained Scanlation" width="96%" />
+</p>
+
+### 2. Zero-DOM-Breakage Academic Webpage Bilingual Translation (`Alt + A`, 100% Formula & Link Tag Preservation)
+<p align="center">
+  <img src="assets/demo_arxiv_bilingual.jpg" alt="RWKV-7 arXiv Academic Webpage Bilingual Demo" width="96%" />
+</p>
+
+---
+
 ## 1. Why a `1.5B` Linear RNN for Browser & Manga Translation?
 
 When scrolling an arXiv HTML paper, technical documentation site, or multi-bubble manga chapter, a browser dispatches **10–32 text blocks or speech bubbles simultaneously**.
