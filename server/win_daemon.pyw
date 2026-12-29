@@ -8,6 +8,7 @@ and auto-restarts either child process if it exits unexpectedly.
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -88,15 +89,32 @@ def main() -> None:
         "--port", "18060",
         "--state-db-path", str(DATA_DIR / "rwkv_sessions.db"),
     ]
-    gw_cmd = [
-        py_exe,
-        str(gateway_py),
-        "--host", "127.0.0.1",
-        "--port", "18080",
-        "--backend", "http://127.0.0.1:18060",
-        "--feedback", str(DATA_DIR / "feedback.jsonl"),
-        "--cache-db", str(DATA_DIR / "translation_cache.db"),
-    ]
+    cfg_file = DATA_DIR / "gateway_config.json"
+
+    def build_gw_cmd() -> list[str]:
+        host = "127.0.0.1"
+        port = "18080"
+        api_key = ""
+        if cfg_file.exists():
+            try:
+                cfg = json.loads(cfg_file.read_text(encoding="utf-8-sig"))
+                host = str(cfg.get("host") or "127.0.0.1").strip()
+                port = str(cfg.get("port") or "18080").strip()
+                api_key = str(cfg.get("api_key") or "").strip()
+            except Exception:
+                pass
+        cmd = [
+            py_exe,
+            str(gateway_py),
+            "--host", host,
+            "--port", port,
+            "--backend", "http://127.0.0.1:18060",
+            "--feedback", str(DATA_DIR / "feedback.jsonl"),
+            "--cache-db", str(DATA_DIR / "translation_cache.db"),
+        ]
+        if api_key:
+            cmd.extend(["--api-key", api_key])
+        return cmd
 
     cuda_log = open(LOGS_DIR / "cuda_engine.log", "a", encoding="utf-8")
     gw_log = open(LOGS_DIR / "gateway.log", "a", encoding="utf-8")
@@ -110,6 +128,8 @@ def main() -> None:
             p = ROOT / "server" / fn
             if p.exists():
                 mt = max(mt, p.stat().st_mtime)
+        if cfg_file.exists():
+            mt = max(mt, cfg_file.stat().st_mtime)
         return mt
 
     last_gw_mtime = server_code_mtime()
@@ -142,7 +162,7 @@ def main() -> None:
             if gw_proc is None or gw_proc.poll() is not None:
                 last_gw_mtime = cur_mtime
                 gw_proc = subprocess.Popen(
-                    gw_cmd,
+                    build_gw_cmd(),
                     cwd=str(ROOT),
                     stdout=gw_log,
                     stderr=subprocess.STDOUT,

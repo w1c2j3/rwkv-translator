@@ -2,10 +2,13 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
   <style>
     body {
-      width: 332px;
-      margin: 0;
+      width: 344px;
+      max-width: 100vw;
+      box-sizing: border-box;
+      margin: 0 auto;
       padding: 14px;
       font-family: system-ui, -apple-system, sans-serif;
       background: #0f172a;
@@ -18,6 +21,7 @@
       display: flex;
       justify-content: space-between;
       align-items: center;
+      gap: 6px;
     }
     .badge {
       font-size: 11px;
@@ -25,6 +29,7 @@
       color: #c7d2fe;
       padding: 2px 7px;
       border-radius: 99px;
+      white-space: nowrap;
     }
     .status-row {
       display: flex;
@@ -43,6 +48,7 @@
       flex-shrink: 0;
     }
     .dot.ok { background: #22c55e; box-shadow: 0 0 6px #22c55e88; }
+    .dot.warn { background: #f59e0b; box-shadow: 0 0 6px #f59e0b88; }
     .dot.err { background: #ef4444; }
     label {
       display: block;
@@ -54,7 +60,7 @@
     input[type="text"], input[type="password"], select, textarea {
       width: 100%;
       box-sizing: border-box;
-      padding: 6px 8px;
+      padding: 6.5px 8px;
       border-radius: 6px;
       border: 1px solid #334155;
       background: #1e293b;
@@ -64,10 +70,28 @@
     }
     textarea {
       resize: vertical;
-      min-height: 56px;
+      min-height: 54px;
       font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
       font-size: 11.5px;
     }
+    .inline-row {
+      display: flex;
+      gap: 6px;
+      align-items: center;
+    }
+    .inline-row input { flex: 1; }
+    button.mini-btn {
+      padding: 6.5px 10px;
+      border: 1px solid #475569;
+      border-radius: 6px;
+      background: #1e293b;
+      color: #e2e8f0;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    button.mini-btn:hover { background: #334155; }
     .btn-grid {
       display: grid;
       grid-template-columns: 1fr;
@@ -76,26 +100,26 @@
     }
     button.primary {
       width: 100%;
-      padding: 8.5px;
+      padding: 9px;
       border: none;
       border-radius: 6px;
       background: #4f46e5;
       color: #fff;
       font-weight: 600;
       cursor: pointer;
-      font-size: 12.8px;
+      font-size: 13px;
     }
     button.primary:hover { background: #4338ca; }
     button.manga-btn {
       width: 100%;
-      padding: 8px;
+      padding: 8.5px;
       border: 1px solid rgba(236, 72, 153, 0.45);
       border-radius: 6px;
       background: linear-gradient(135deg, #701a75, #be185d);
       color: #fdf2f8;
       font-weight: 600;
       cursor: pointer;
-      font-size: 12.8px;
+      font-size: 13px;
     }
     button.manga-btn:hover { filter: brightness(1.1); }
     .check-row {
@@ -119,6 +143,7 @@
       color: #94a3b8;
       font-size: 12px;
       user-select: none;
+      font-weight: 500;
     }
     summary:hover { color: #e2e8f0; }
     .hint {
@@ -130,12 +155,24 @@
   </style>
 </head>
 <body>
-  <h3>RWKV-7 1.5B 翻译器 <span class="badge">v1.1 Web+Manga</span></h3>
-  <div class="status-row"><span id="statusDot" class="dot"></span><span id="statusText">检测本地网关...</span></div>
+  <h3>RWKV-7 1.5B 翻译器 <span class="badge">v1.2 PC+Android</span></h3>
+  <div class="status-row"><span id="statusDot" class="dot"></span><span id="statusText">检测翻译网关...</span></div>
   <div class="btn-grid">
     <button id="toggleBtn" class="primary">开启 / 关闭 网页文字翻译 (Alt+A)</button>
     <button id="mangaToggleBtn" class="manga-btn">开启 / 关闭 生肉漫画图片嵌字 (Alt+M)</button>
   </div>
+
+  <details id="remoteDetails">
+    <summary>网关连接：本地 / 远程服务器 (手机异地调用)</summary>
+    <label>翻译网关地址 (本地 <code>127.0.0.1</code> / 局域网 / 远程公网 URL)</label>
+    <div class="inline-row">
+      <input id="gatewayUrl" type="text" placeholder="http://127.0.0.1:18080 或 https://..." />
+      <button id="testConnBtn" type="button" class="mini-btn">测速</button>
+    </div>
+
+    <label>API Key (连接远程服务器时填写，本地默认留空)</label>
+    <input id="apiKey" type="password" placeholder="对应服务端 --api-key 密钥" />
+  </details>
 
   <label>翻译方向 / 目标语言</label>
   <select id="targetLangSelect">
@@ -150,21 +187,28 @@
     <option value="replace">沉浸仅看译文 (隐藏原文，悬停译文看原文)</option>
   </select>
 
+  <label>手机 / 触屏侧边悬浮球</label>
+  <select id="mobileFabSelect">
+    <option value="auto">自动 (Android 手机/触屏显示，电脑隐藏)</option>
+    <option value="always">始终显示悬浮球 (电脑 + 手机)</option>
+    <option value="off">关闭侧边悬浮球</option>
+  </select>
+
   <label class="check-row">
     <input type="checkbox" id="autoDomainCheck" />
     <span id="autoDomainLabel">在此网站自动开启网页翻译</span>
   </label>
   <label class="check-row">
     <input type="checkbox" id="selIconCheck" checked />
-    <span>鼠标划词后显示快捷「译」小图标</span>
+    <span>划词后显示快捷「译」小图标</span>
   </label>
   <label class="check-row">
     <input type="checkbox" id="mangaHoverCheck" checked />
-    <span>漫画大图右上角显示「漫译」单张按钮</span>
+    <span>桌面端漫画大图右上角显示「漫译」按钮</span>
   </label>
 
   <details>
-    <summary>高级设置：自定义术语表 / 路由 / 网关</summary>
+    <summary>高级设置：自定义术语表 / 语言路由</summary>
     <label>自定义术语表 (每行一条 <code>原文=译文</code>)</label>
     <textarea id="customGlossary" placeholder="シルフィア=希尔菲娅&#10;state tuning=状态微调"></textarea>
 
@@ -174,16 +218,10 @@
       <option value="en_academic_web">强制中英通道 (EN ↔ ZH)</option>
       <option value="ja_acg">强制日语二次元 (JA → ZH)</option>
     </select>
-
-    <label>翻译网关地址 (兼容 DeepL / OpenAI 接口)</label>
-    <input id="gatewayUrl" type="text" placeholder="http://127.0.0.1:18080" />
-
-    <label>API Key (可选)</label>
-    <input id="apiKey" type="password" placeholder="留空则无鉴权" />
   </details>
 
   <div class="hint">
-    <b>Alt+A</b>：整页文字双语 / 选中划词秒翻；<b>Alt+M</b>（或点大图右上角「漫译」/右键图片）：自动识别漫画/本子气泡并原位白底嵌字（悬停气泡可透视原图）。
+    电脑端 <b>Alt+A</b> 网页双语 / <b>Alt+M</b> 漫画嵌字；Android 手机浏览器（Edge / Firefox / 狐猴）直接点击屏幕右侧<b>「译」悬浮球</b>即可一键双语或整话漫译。
   </div>
   <script src="popup.js"></script>
 </body>

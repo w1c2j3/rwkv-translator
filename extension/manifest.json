@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "RWKV-7 Parallel Translator (Web & Manga)",
-  "version": "1.1.0",
-  "description": "Open-source private RWKV-7 1.5B (W8A16) bidirectional webpage & raw manga/comic speech-bubble translator with LaTeX/DOM & ACG support.",
+  "version": "1.2.0",
+  "description": "Open-source local & remote RWKV-7 1.5B (W8A16) webpage & raw manga translator for PC and Android browsers (WebP fast streaming).",
   "icons": {
     "16": "icons/icon16.png",
     "32": "icons/icon32.png",

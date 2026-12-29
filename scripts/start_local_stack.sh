@@ -45,10 +45,15 @@ else
   echo "[1/2] rwkv_lighting_cuda already listening on 127.0.0.1:${BACKEND_PORT}"
 fi
 
-echo "[2/2] Starting RWKV-7 Universal Translation Gateway v1.0 on ${GATEWAY_HOST}:${GATEWAY_PORT} ..."
+echo "[2/2] Starting RWKV-7 Universal Translation Gateway v1.2 on ${GATEWAY_HOST}:${GATEWAY_PORT} ..."
+API_KEY_ARGS=()
+if [[ -n "${RWKV_API_KEY:-}" ]]; then
+  API_KEY_ARGS=(--api-key "${RWKV_API_KEY}")
+fi
 exec python3 "${ROOT}/server/gateway.py" \
   --host "$GATEWAY_HOST" \
   --port "$GATEWAY_PORT" \
   --backend "http://127.0.0.1:${BACKEND_PORT}" \
   --feedback "${ROOT}/data/feedback.jsonl" \
-  --cache-db "${ROOT}/data/translation_cache.db"
+  --cache-db "${ROOT}/data/translation_cache.db" \
+  "${API_KEY_ARGS[@]}"

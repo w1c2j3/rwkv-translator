@@ -31,6 +31,7 @@
   let activePageTargetLang = "zh";
   let currentDisplayMode = "bilingual";
   let selectionIconEnabled = true;
+  let mobileFabMode = "auto";
   let observer = null;
   let mutationObs = null;
   let pendingQueue = [];
@@ -396,6 +397,7 @@
       else activePageTargetLang = detectChinesePage() ? "en" : "zh";
 
       pageActive = true;
+      updateTouchFabUI();
       showStatusToast(
         activePageTargetLang === "en" ? "RWKV 双语对照已开启 (中 → 英)" : "RWKV 双语对照已开启 (英/日 → 中)"
       );
@@ -451,6 +453,7 @@
     document.querySelectorAll(".rwkv-orig-hidden").forEach((n) => n.classList.remove("rwkv-orig-hidden"));
     document.querySelectorAll("[data-rwkv-scanned='1']").forEach((n) => n.removeAttribute("data-rwkv-scanned"));
     translatedPairs.length = 0;
+    updateTouchFabUI();
     showStatusToast("RWKV 双语翻译已关闭");
   }
 
@@ -492,8 +495,9 @@
     tooltipEl = document.createElement("div");
     tooltipEl.className = "rwkv-selection-tooltip";
     tooltipEl.setAttribute("data-rwkv-trans", "1");
+    const maxTipW = Math.min(450, Math.max(200, window.innerWidth - 20));
     tooltipEl.style.top = `${Math.min(window.innerHeight - 120, Math.max(12, rect.bottom + 8))}px`;
-    tooltipEl.style.left = `${Math.min(window.innerWidth - 450, Math.max(12, rect.left))}px`;
+    tooltipEl.style.left = `${Math.max(10, Math.min(window.innerWidth - maxTipW, Math.max(12, rect.left)))}px`;
     tooltipEl.textContent = "RWKV 译中...";
     document.body.appendChild(tooltipEl);
 
@@ -580,6 +584,7 @@
   const MAX_CONCURRENT_MANGA = 2;
   const mangaQueue = [];
   const mangaStates = new WeakMap(); // el -> { status, layerEl, resizeObs, rawPeek }
+  const translatedMangaSet = new Set();
   const mangaLayersSet = new Set();
 
   // Compact RFC1321 MD5 for JMComic (>=220980) horizontal slice count calculation when <canvas> is CORS-tainted
@@ -679,7 +684,11 @@
     ctx.fillStyle = "#ffffff";
     ctx.fillRect(0, 0, c.width, c.height);
     ctx.drawImage(sourceDrawable, 0, 0, c.width, c.height);
-    return c.toDataURL("image/jpeg", 0.88);
+    try {
+      const webpUrl = c.toDataURL("image/webp", 0.85);
+      if (webpUrl && webpUrl.startsWith("data:image/webp")) return webpUrl;
+    } catch (_e) {}
+    return c.toDataURL("image/jpeg", 0.86);
   }
 
   function loadImageFromDataUrl(dataUrl) {
@@ -778,10 +787,13 @@
 
   function resolveComicTarget(el) {
     if (!el || el.nodeType !== Node.ELEMENT_NODE) return null;
+    const isNarrow = (window.innerWidth || 1024) < 640;
+    const minW = isNarrow ? 190 : 260;
+    const minH = isNarrow ? 210 : 320;
     if (el.tagName === "IMG" && el.parentElement) {
       // If JMComic rendered a visible sibling <canvas> for this hidden/0x0 <img>, target the visible <canvas>!
       const sibCanvas = el.parentElement.querySelector("canvas");
-      if (sibCanvas && sibCanvas.offsetWidth >= 260 && sibCanvas.offsetHeight >= 320) {
+      if (sibCanvas && sibCanvas.offsetWidth >= minW && sibCanvas.offsetHeight >= minH) {
         return sibCanvas;
       }
     }
@@ -796,8 +808,12 @@
     const rect = el.getBoundingClientRect();
     const w = rect.width || el.offsetWidth || 0;
     const h = rect.height || el.offsetHeight || 0;
-    if (w < 260 || h < 330) return false;
-    if (w * h < 110000) return false;
+    const isNarrow = (window.innerWidth || 1024) < 640;
+    const minW = isNarrow ? 190 : 260;
+    const minH = isNarrow ? 220 : 330;
+    const minArea = isNarrow ? 50000 : 110000;
+    if (w < minW || h < minH) return false;
+    if (w * h < minArea) return false;
     return true;
   }
 
@@ -965,6 +981,7 @@
       st.layerEl.remove();
       mangaLayersSet.delete(st.layerEl);
     }
+    translatedMangaSet.delete(el);
     mangaStates.delete(el);
   }
 
@@ -1033,7 +1050,9 @@
       }
 
       mangaStates.set(el, stateObj);
+      if (bubbles.length > 0) translatedMangaSet.add(el);
       updateHoverPillLabel(el);
+      updateTouchFabUI();
       if (showToastOnDone) {
         showStatusToast(
           bubbles.length > 0
@@ -1075,6 +1094,7 @@
   function startMangaPageTranslation() {
     if (mangaPageActive) return;
     mangaPageActive = true;
+    updateTouchFabUI();
     showStatusToast("RWKV 生肉漫画自动嵌字已开启 (滚动自动预加载)");
 
     mangaObserver = new IntersectionObserver(
@@ -1128,7 +1148,9 @@
     }
     mangaLayersSet.clear();
     document.querySelectorAll("img, canvas").forEach((el) => cleanupSingleMangaState(el));
+    translatedMangaSet.clear();
     if (hoveredComicEl) updateHoverPillLabel(hoveredComicEl);
+    updateTouchFabUI();
     showStatusToast("RWKV 生肉漫画自动镶字已关闭（已恢复原图）");
   }
 
@@ -1232,10 +1254,8 @@
     }
   });
 
-  document.addEventListener("mouseup", (e) => {
+  function showSelectionQuickButton(clientX, clientY, delayMs = 20) {
     if (!selectionIconEnabled) return;
-    if ((quickBtnEl && quickBtnEl.contains(e.target)) || (tooltipEl && tooltipEl.contains(e.target))) return;
-    if (e.target && e.target.closest && e.target.closest("input, textarea, [contenteditable='true']")) return;
     setTimeout(() => {
       const sel = window.getSelection();
       const txt = (sel ? sel.toString() : "").trim();
@@ -1247,21 +1267,231 @@
       quickBtnEl.setAttribute("data-rwkv-trans", "1");
       quickBtnEl.textContent = "译";
       quickBtnEl.title = "RWKV 秒翻选中文本 (Alt+A)";
-      const topPx = Math.min(window.innerHeight - 36, Math.max(8, (e.clientY || (rect && rect.bottom) || 40) + 8));
-      const leftPx = Math.min(window.innerWidth - 36, Math.max(8, (e.clientX || (rect && rect.right) || 40) + 6));
+      const anchorY = clientY || (rect && rect.bottom) || 40;
+      const anchorX = clientX || (rect && rect.right) || 40;
+      const topPx = Math.min(window.innerHeight - 40, Math.max(8, anchorY + 10));
+      const leftPx = Math.min(window.innerWidth - 40, Math.max(8, anchorX + 6));
       quickBtnEl.style.top = `${topPx}px`;
       quickBtnEl.style.left = `${leftPx}px`;
       const savedRect = rect
         ? { bottom: rect.bottom, left: rect.left }
         : { bottom: topPx, left: Math.max(12, leftPx - 60) };
-      quickBtnEl.addEventListener("mousedown", (ev) => {
+      const triggerSel = (ev) => {
         ev.preventDefault();
         ev.stopPropagation();
         translateSelection(null, txt, savedRect);
-      });
+      };
+      quickBtnEl.addEventListener("mousedown", triggerSel);
+      quickBtnEl.addEventListener("touchstart", triggerSel, { passive: false });
       document.body.appendChild(quickBtnEl);
-    }, 20);
+    }, delayMs);
+  }
+
+  document.addEventListener("mouseup", (e) => {
+    if (!selectionIconEnabled) return;
+    if ((quickBtnEl && quickBtnEl.contains(e.target)) || (tooltipEl && tooltipEl.contains(e.target))) return;
+    if (e.target && e.target.closest && e.target.closest("input, textarea, [contenteditable='true'], [data-rwkv-trans='1']")) return;
+    showSelectionQuickButton(e.clientX, e.clientY, 20);
   });
+
+  document.addEventListener("touchend", (e) => {
+    if (!selectionIconEnabled) return;
+    if ((quickBtnEl && quickBtnEl.contains(e.target)) || (tooltipEl && tooltipEl.contains(e.target))) return;
+    if (e.target && e.target.closest && e.target.closest("input, textarea, [contenteditable='true'], [data-rwkv-trans='1']")) return;
+    const t = e.changedTouches && e.changedTouches[0];
+    showSelectionQuickButton(t ? t.clientX : 0, t ? t.clientY : 0, 180);
+  }, { passive: true });
+
+  // ============================================================================
+  // v1.2 Android / Touch Draggable Edge Floating Ball (触屏悬浮球)
+  // ============================================================================
+  let touchFabWrap = null;
+  let touchFabOrb = null;
+  let fabWebBtn = null;
+  let fabMangaBtn = null;
+  let fabPeekOrSingleBtn = null;
+  let mobileRawPeekAll = false;
+
+  function isTouchMobileEnvironment() {
+    const ua = navigator.userAgent || "";
+    if (/Android|Mobile|Tablet/i.test(ua)) return true;
+    const minSide = Math.min(window.innerWidth || 1024, (window.screen && window.screen.width) || 1024);
+    return (navigator.maxTouchPoints || 0) > 0 && minSide <= 960;
+  }
+
+  function shouldShowTouchFab() {
+    if (mobileFabMode === "always") return true;
+    if (mobileFabMode === "off") return false;
+    return isTouchMobileEnvironment();
+  }
+
+  function findViewportCenterComic() {
+    const cy = window.innerHeight * 0.5;
+    let best = null;
+    let bestDist = Infinity;
+    document.querySelectorAll("img, canvas").forEach((raw) => {
+      const el = resolveComicTarget(raw);
+      if (!el || !isEligibleComicElement(el)) return;
+      const r = el.getBoundingClientRect();
+      if (r.bottom < 30 || r.top > window.innerHeight - 30) return;
+      const mid = 0.5 * (r.top + r.bottom);
+      const dist = Math.abs(mid - cy);
+      if (dist < bestDist) {
+        bestDist = dist;
+        best = el;
+      }
+    });
+    return best;
+  }
+
+  async function handleMobilePeekOrSingleAction() {
+    const activeItems = Array.from(translatedMangaSet).filter((el) => document.contains(el));
+    if (activeItems.length > 0) {
+      mobileRawPeekAll = !mobileRawPeekAll;
+      for (const el of activeItems) {
+        const st = mangaStates.get(el);
+        if (st && st.status === "done") {
+          st.rawPeek = mobileRawPeekAll;
+          await setComicRawPeekState(el, st, mobileRawPeekAll);
+        }
+      }
+      updateTouchFabUI();
+      showStatusToast(mobileRawPeekAll ? "已切换显示生肉原图" : "已恢复显示中文嵌字");
+      return;
+    }
+    const centerComic = findViewportCenterComic();
+    if (centerComic) {
+      processSingleMangaElement(centerComic, true);
+    } else {
+      showStatusToast("当前屏幕未检测到生肉漫画大图");
+    }
+  }
+
+  function updateTouchFabUI() {
+    if (!shouldShowTouchFab()) {
+      if (touchFabWrap) touchFabWrap.style.display = "none";
+      return;
+    }
+    ensureTouchFab();
+    touchFabWrap.style.display = "flex";
+    touchFabOrb.classList.toggle("rwkv-fab-web-on", pageActive && !mangaPageActive);
+    touchFabOrb.classList.toggle("rwkv-fab-manga-on", mangaPageActive);
+    touchFabOrb.textContent = mangaPageActive ? "漫" : "译";
+
+    fabWebBtn.textContent = pageActive ? "关闭双语" : "网页双语";
+    fabWebBtn.classList.toggle("rwkv-item-active-web", pageActive);
+
+    fabMangaBtn.textContent = mangaPageActive ? "关闭漫译" : "整话漫译";
+    fabMangaBtn.classList.toggle("rwkv-item-active-manga", mangaPageActive);
+
+    const hasTranslatedComics = Array.from(translatedMangaSet).some((el) => document.contains(el));
+    if (hasTranslatedComics) {
+      fabPeekOrSingleBtn.textContent = mobileRawPeekAll ? "显示嵌字" : "对比原图";
+    } else {
+      fabPeekOrSingleBtn.textContent = "单图漫译";
+    }
+  }
+
+  function ensureTouchFab() {
+    if (touchFabWrap) return touchFabWrap;
+    touchFabWrap = document.createElement("div");
+    touchFabWrap.className = "rwkv-touch-fab-wrap";
+    touchFabWrap.setAttribute("data-rwkv-trans", "1");
+
+    touchFabOrb = document.createElement("button");
+    touchFabOrb.type = "button";
+    touchFabOrb.className = "rwkv-touch-fab-orb";
+    touchFabOrb.textContent = "译";
+    touchFabOrb.title = "RWKV 快捷翻译悬浮球";
+
+    const menu = document.createElement("div");
+    menu.className = "rwkv-touch-fab-menu";
+
+    fabWebBtn = document.createElement("button");
+    fabWebBtn.type = "button";
+    fabWebBtn.className = "rwkv-touch-fab-item";
+    fabWebBtn.textContent = "网页双语";
+    fabWebBtn.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      touchFabWrap.classList.remove("rwkv-fab-open");
+      togglePageTranslation();
+    });
+
+    fabMangaBtn = document.createElement("button");
+    fabMangaBtn.type = "button";
+    fabMangaBtn.className = "rwkv-touch-fab-item";
+    fabMangaBtn.textContent = "整话漫译";
+    fabMangaBtn.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      touchFabWrap.classList.remove("rwkv-fab-open");
+      toggleMangaPageTranslation();
+    });
+
+    fabPeekOrSingleBtn = document.createElement("button");
+    fabPeekOrSingleBtn.type = "button";
+    fabPeekOrSingleBtn.className = "rwkv-touch-fab-item";
+    fabPeekOrSingleBtn.textContent = "单图漫译";
+    fabPeekOrSingleBtn.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      touchFabWrap.classList.remove("rwkv-fab-open");
+      handleMobilePeekOrSingleAction();
+    });
+
+    menu.appendChild(fabWebBtn);
+    menu.appendChild(fabMangaBtn);
+    menu.appendChild(fabPeekOrSingleBtn);
+    touchFabWrap.appendChild(touchFabOrb);
+    touchFabWrap.appendChild(menu);
+
+    // Smooth vertical finger / pointer drag with tap disambiguation
+    let dragging = false;
+    let moved = false;
+    let startY = 0;
+    let startTop = 0;
+
+    touchFabOrb.addEventListener("pointerdown", (e) => {
+      dragging = true;
+      moved = false;
+      startY = e.clientY;
+      startTop = touchFabWrap.getBoundingClientRect().top;
+      if (touchFabOrb.setPointerCapture) {
+        try { touchFabOrb.setPointerCapture(e.pointerId); } catch (_err) {}
+      }
+    });
+
+    touchFabOrb.addEventListener("pointermove", (e) => {
+      if (!dragging) return;
+      const dy = e.clientY - startY;
+      if (Math.abs(dy) > 6) moved = true;
+      if (moved) {
+        const clampedTop = Math.min(window.innerHeight - 64, Math.max(24, startTop + dy));
+        touchFabWrap.style.top = `${clampedTop}px`;
+      }
+    });
+
+    touchFabOrb.addEventListener("pointerup", (e) => {
+      if (!dragging) return;
+      dragging = false;
+      if (!moved) {
+        e.preventDefault();
+        e.stopPropagation();
+        updateTouchFabUI();
+        touchFabWrap.classList.toggle("rwkv-fab-open");
+      }
+    });
+
+    document.addEventListener("pointerdown", (e) => {
+      if (touchFabWrap && touchFabWrap.classList.contains("rwkv-fab-open") && !touchFabWrap.contains(e.target)) {
+        touchFabWrap.classList.remove("rwkv-fab-open");
+      }
+    }, { passive: true });
+
+    (document.body || document.documentElement).appendChild(touchFabWrap);
+    return touchFabWrap;
+  }
 
   let lastContextTarget = null;
   let lastContextX = 0;
@@ -1339,6 +1569,10 @@
         mangaHoverEnabled = msg.mangaHoverBtn;
         if (!mangaHoverEnabled && hoverPillEl) hoverPillEl.style.display = "none";
       }
+      if (msg.mobileFabMode) {
+        mobileFabMode = msg.mobileFabMode;
+        updateTouchFabUI();
+      }
       sendResponse({ ok: true });
     } else if (msg.type === "RWKV_GET_STATE") {
       sendResponse({ active: pageActive, mangaActive: mangaPageActive });
@@ -1348,11 +1582,13 @@
   // Initialize user preferences & per-domain auto-translate (including SPA URL navigation)
   function checkAutoTranslateForCurrentPage() {
     chrome.storage.local.get(
-      { autoDomains: [], displayMode: "bilingual", selectionIcon: true, mangaHoverBtn: true },
+      { autoDomains: [], displayMode: "bilingual", selectionIcon: true, mangaHoverBtn: true, mobileFabMode: "auto" },
       (cfg) => {
         currentDisplayMode = cfg.displayMode === "replace" ? "replace" : "bilingual";
         selectionIconEnabled = cfg.selectionIcon !== false;
         mangaHoverEnabled = cfg.mangaHoverBtn !== false;
+        mobileFabMode = cfg.mobileFabMode || "auto";
+        updateTouchFabUI();
         const host = (location.hostname || "").toLowerCase();
         if (host && Array.isArray(cfg.autoDomains) && cfg.autoDomains.includes(host) && !pageActive) {
           startPageTranslation();

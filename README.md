@@ -2,7 +2,7 @@
 
 **English** | **[简体中文](README_zh.md)**
 
-[![Release](https://img.shields.io/badge/Release-v1.1.0-ff4d94)](https://github.com/w1c2j3/rwkv-translator/releases)
+[![Release](https://img.shields.io/badge/Release-v1.2.0-ff4d94)](https://github.com/w1c2j3/rwkv-translator/releases)
 [![HuggingFace Model](https://img.shields.io/badge/%F0%9F%A4%97%20Weights-RWKV--OpenWorks%2FRWKV7--1.5B--Translator-indigo)](https://huggingface.co/RWKV-OpenWorks/RWKV7-1.5B-Translator)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
 [![W8A16 Footprint](https://img.shields.io/badge/W8A16-1.60%20GiB%20%7C%202.38%20GiB%20VRAM-success)](#6-bf16-vs-w8a16-quantization-footprint)
@@ -10,9 +10,10 @@
 
 A private, zero-KV-cache, ultra-high-concurrency **RWKV-7 `1.5B` (`BlinkDL/rwkv7-g1`)** webpage & raw manga translation stack combining:
 1. **`RWKV-7 1.5B` Trilingual Model (`W8A16`, `1.60 GiB`)**: Supports smart bidirectional `EN ↔ ZH` and `JA → ZH` across academic papers, developer documentation, news, light novels, manga, and ACG dialogue—outperforming `Qwen2.5-1.5B-Instruct`, `NLLB-200-1.3B`, and **`2x`-larger `Qwen2.5-3B-Instruct`** on 8-benchmark mean `COMET-22` (`84.68` vs `83.76`) at **`5x–8x` higher batch throughput** and **`2.38 GiB` resident VRAM**.
-2. **Non-Destructive Chrome / Edge Manifest V3 Extension (`v1.1.0`)**:
+2. **PC & Android Browser Extension (`v1.2.0`)**:
    - **`Alt + A` Webpage & Selection Translation**: Full-page bilingual/immersive toggle when nothing is selected; instant floating tooltip when text is highlighted; 100% KaTeX/MathJax/inline-code/link `<xN/>` DOM preservation and Japanese `<ruby>` furigana stripping.
-   - **`Alt + M` In-Browser Raw Manga & `<canvas>` Pixel-Inpaint Typesetting *(New in `v1.1.0`)* **: Pure-ONNX speech-bubble detection + batched Japanese vertical/horizontal `Manga-OCR` & English `RapidOCR` (**`0 MiB` extra GPU VRAM**) + pixel-level ink erasure (`擦字`) + right-to-left vertical Chinese scanlation typesetting (`镶字`) that **replaces the entire `<img>` or scrambled `<canvas>` in-place** (Pixiv, Twitter/X, Webtoons, JMComic/`18comic`, E-Hentai, etc.).
+   - **`Alt + M` In-Browser Raw Manga & `<canvas>` Pixel-Inpaint Typesetting**: Pure-ONNX speech-bubble detection + batched Japanese vertical/horizontal `Manga-OCR` & English `RapidOCR` (**`0 MiB` extra GPU VRAM**) + pixel-level ink erasure (`擦字`) + right-to-left vertical Chinese scanlation typesetting (`镶字`) that **replaces the entire `<img>` or scrambled `<canvas>` in-place**, streamed in low-bandwidth **WebP (`~180 KB/page`)**.
+   - **Remote GPU Server & Android Touch Floating Ball *(New in `v1.2.0`)***: Deploy the model on any remote Linux/Docker GPU server or share a home Windows GPU over LAN / Tailscale / Cloudflare HTTPS Tunnel (`--api-key` auth + PNA headers), and use it directly on **Android mobile browsers** (Lemur Browser, Kiwi, Edge Android, Firefox for Android) via a draggable edge **Touch Floating Ball (`译 / 漫`)**.
 3. **Universal Local Translation Gateway (`server/gateway.py`)**: Persistent SQLite WAL + RAM LRU cache (covering both text segments and whole-image SHA-256 manga pages), instant human-in-the-loop `"修译"` override, plus built-in **DeepL (`/v2/translate`, `/translate`)** and **OpenAI (`/v1/chat/completions`)** endpoints for **Zotero PDF Translate**, **Pot / Bob**, **BallonsTranslator**, and **Calibre**.
 
 ---
@@ -52,7 +53,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\setup_windows.ps1
   ```
   *(Check status with `... service_win.ps1 status`; stop & release VRAM anytime with `... service_win.ps1 stop`.)*
 
-### Option B: Linux / WSL2
+### Option B: Linux / WSL2 Local Stack
 ```bash
 git clone https://github.com/w1c2j3/rwkv-translator.git
 cd rwkv-translator
@@ -60,17 +61,31 @@ cd rwkv-translator
 ./scripts/start_local_stack.sh
 ```
 
+### Option C: Remote GPU Server Deployment (For Remote PCs & Android Phones, `v1.2.0`)
+- **1-Command Remote Linux GPU Daemon (auto-generates persistent `API Key`, optional `--tunnel` for instant Cloudflare HTTPS URL)**:
+  ```bash
+  ./scripts/deploy_remote_server.sh start            # Binds 0.0.0.0:18080 & prints URL + API Key
+  ./scripts/deploy_remote_server.sh start --tunnel   # Also opens a free https://*.trycloudflare.com endpoint
+  ```
+- **Docker Compose Deployment**:
+  ```bash
+  RWKV_API_KEY=your-secret-key docker compose up -d
+  ```
+- **Share a Native Windows GPU Over LAN / Tailscale**:
+  ```powershell
+  powershell -NoProfile -ExecutionPolicy Bypass -File D:\RWKV-Translator\service_win.ps1 enable-remote
+  ```
+  *(Switch back to localhost-only anytime with `disable-remote`.)*
+
 ---
 
-## 3. Load the Browser Extension (Microsoft Edge / Google Chrome)
+## 3. Load the Browser Extension (Desktop Edge/Chrome & Android Browsers)
 
-1. Open `edge://extensions` (or `chrome://extensions`) and enable **Developer mode**.
-2. Click **Load unpacked** and select the `extension` folder (e.g. `D:\RWKV-Translator\extension` or `./extension`).
-3. **Webpage & Selection Controls (`Alt + A`)**:
-   - **No text selected + `Alt + A`** → Toggles full-page translation (**EN / JA pages → Simplified Chinese**; **Chinese pages → English** automatically).
-   - **Select any text + `Alt + A`** *(or click the floating **`译`** badge on mouse-up)* → Instant floating tooltip translation.
-   - **Display modes**: Switch live between **Bilingual (`双语对照`)** and **Immersive Replace (`仅看译文`, hover to peek original)** in the popup.
-   - **Human-in-the-loop `"修译"`**: Hover any translated block and click **`修译`** to refine it—your edit immediately overrides the persistent SQLite cache.
+- **Desktop (Microsoft Edge / Google Chrome)**: Open `edge://extensions` (or `chrome://extensions`), enable **Developer mode**, click **Load unpacked**, and select the `extension` folder.
+- **Android Mobile Browsers (Lemur Browser / Kiwi / Edge Android / Firefox for Android)**:
+  1. Install `rwkv7-browser-extension-chromium-edge-android-v1.2.0.zip` (or `rwkv7-browser-extension-firefox-android-v1.2.0.zip` on Firefox for Android) from Releases.
+  2. Open the extension popup → **网关连接 (Remote Gateway)**, enter your remote server URL + `API Key`, and tap **测速 (Test)** to verify latency & authentication.
+  3. On any webpage or raw manga site, tap the right-edge **`译` Touch Floating Ball** to toggle **Webpage Bilingual**, **Full-Chapter Manga Inpainting**, or **Raw Peek Comparison** with one thumb!
 
 ---
 
@@ -130,19 +145,23 @@ Official **`COMET-22` (`Unbabel/wmt22-comet-da`) / `spBLEU` (`flores200`)**:
 
 ```text
 rwkv-translator/
+├── Dockerfile                       # Containerized CUDA 12.9 remote server image
+├── docker-compose.yml               # 1-command remote GPU deployment (`docker compose up -d`)
 ├── assets/
 │   └── rwkv_vocab_v20230424.txt     # RWKV World tokenizer vocabulary
-├── extension/                       # Chrome / Edge Manifest V3 extension (v1.1.0: Webpage Alt+A + Manga Alt+M)
+├── extension/                       # PC & Android MV3 extension (v1.2.0: Webpage + Manga + Touch Floating Ball)
 ├── server/
-│   ├── gateway.py                   # Universal Gateway (SQLite cache + Batch / Manga Image / DeepL / OpenAI APIs)
-│   ├── manga_ocr_engine.py          # Pure-ONNX comic bubble detector + batched Manga-OCR & RapidOCR engine
+│   ├── gateway.py                   # Universal Gateway v1.2 (Auth + PNA + WebP Manga + Batch / DeepL / OpenAI)
+│   ├── manga_ocr_engine.py          # Pure-ONNX comic bubble detector + batched Manga-OCR & WebP scanlation typesetter
 │   ├── data_glossary.py             # Built-in bidirectional STEM, clinical, photonics & developer glossary
-│   └── win_daemon.pyw               # Windowless 24/7 native Windows background supervisor
+│   └── win_daemon.pyw               # Windowless 24/7 native Windows supervisor with hot-reload & remote config
 └── scripts/
+    ├── deploy_remote_server.sh      # 1-click remote Linux GPU server daemon (+ optional Cloudflare HTTPS tunnel)
+    ├── package_extensions.py        # Builds Chromium (Edge/Android) & Firefox Android extension zip packages
     ├── setup_windows.ps1            # 1-click pure native Windows installer (CUDA engine + W8A16 + Manga ONNX)
     ├── setup_and_download.sh        # 1-click Linux / WSL2 installer
     ├── start_local_stack.sh         # Turnkey Linux / WSL2 launcher
-    └── win/                         # Native Windows background service & start/stop launchers
+    └── win/                         # Native Windows background service (`enable-remote` / `start` / `stop`)
 ```
 
 ---

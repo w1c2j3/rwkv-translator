@@ -1,5 +1,5 @@
-// Background Service Worker v1.1: proxies webpage text batches, manga image OCR+translation,
-// anti-hotlink cross-origin image fetching (Referer session rule), and on-demand tab injection.
+// Background Service Worker v1.2: proxies webpage text batches, WebP manga image OCR+translation,
+// remote server health/auth checks, anti-hotlink Referer rules, and Android/Desktop tab targeting.
 
 const DEFAULT_SETTINGS = {
   gatewayUrl: "http://127.0.0.1:18080",
@@ -9,6 +9,8 @@ const DEFAULT_SETTINGS = {
   displayMode: "bilingual",
   selectionIcon: true,
   mangaHoverBtn: true,
+  mobileFabMode: "auto",
+  mangaOutputFormat: "webp",
   autoDomains: [],
   customGlossaryText: ""
 };
@@ -32,6 +34,30 @@ function parseGlossaryText(raw) {
     if (k && v) out[k] = v;
   }
   return out;
+}
+
+function isWebTabUrl(url) {
+  return typeof url === "string" && /^https?:\/\//i.test(url);
+}
+
+// Finds the active web tab on both Desktop (popover popup) and Android browsers (where popup.html may open as a tab)
+function findTargetWebTab(cb) {
+  chrome.tabs.query({ active: true, currentWindow: true }, (activeTabs) => {
+    const first = activeTabs && activeTabs[0];
+    if (first && first.id && isWebTabUrl(first.url)) {
+      cb(first, false);
+      return;
+    }
+    chrome.tabs.query({ currentWindow: true }, (allTabs) => {
+      const candidates = (allTabs || []).filter((t) => t && t.id && isWebTabUrl(t.url));
+      if (!candidates.length) {
+        cb(first || null, false);
+        return;
+      }
+      candidates.sort((a, b) => (b.lastAccessed || b.index || 0) - (a.lastAccessed || a.index || 0));
+      cb(candidates[0], true);
+    });
+  });
 }
 
 function sendToTabWithAutoInject(tabId, payload, done) {
@@ -141,10 +167,49 @@ chrome.commands.onCommand.addListener((command) => {
 });
 
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+  if (msg.type === "RWKV_FIND_TARGET_TAB") {
+    findTargetWebTab((tab, isPopupTabFallback) => {
+      sendResponse({
+        ok: Boolean(tab && tab.id),
+        tabId: tab ? tab.id : null,
+        url: tab ? tab.url || "" : "",
+        isPopupTabFallback
+      });
+    });
+    return true;
+  }
+
+  if (msg.type === "RWKV_CHECK_HEALTH") {
+    (async () => {
+      const base = String(msg.gatewayUrl || "http://127.0.0.1:18080").trim().replace(/\/$/, "");
+      const key = String(msg.apiKey || "").trim();
+      const t0 = Date.now();
+      try {
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), 3200);
+        const headers = {};
+        if (key) headers["Authorization"] = `Bearer ${key}`;
+        const resp = await fetch(`${base}/healthz`, { headers, signal: ctrl.signal });
+        clearTimeout(timer);
+        const pingMs = Date.now() - t0;
+        if (!resp.ok) {
+          sendResponse({ ok: false, status: resp.status, pingMs });
+          return;
+        }
+        const info = await resp.json();
+        sendResponse({ ok: true, info, pingMs });
+      } catch (err) {
+        sendResponse({ ok: false, error: String(err), pingMs: Date.now() - t0 });
+      }
+    })();
+    return true;
+  }
+
   if (msg.type === "RWKV_TRIGGER_TOGGLE_ACTIVE_TAB") {
-    chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
-      if (tabs[0] && tabs[0].id) {
-        sendToTabWithAutoInject(tabs[0].id, { type: "RWKV_TOGGLE_PAGE" }, (res) => sendResponse(res));
+    findTargetWebTab((tab, needActivate) => {
+      if (tab && tab.id) {
+        if (needActivate) chrome.tabs.update(tab.id, { active: true });
+        sendToTabWithAutoInject(tab.id, { type: "RWKV_TOGGLE_PAGE" }, (res) => sendResponse(res));
       } else {
         sendResponse({ ok: false });
       }
@@ -153,9 +218,10 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   }
 
   if (msg.type === "RWKV_TRIGGER_MANGA_ACTIVE_TAB") {
-    chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
-      if (tabs[0] && tabs[0].id) {
-        sendToTabWithAutoInject(tabs[0].id, { type: "RWKV_TOGGLE_MANGA_PAGE" }, (res) => sendResponse(res));
+    findTargetWebTab((tab, needActivate) => {
+      if (tab && tab.id) {
+        if (needActivate) chrome.tabs.update(tab.id, { active: true });
+        sendToTabWithAutoInject(tab.id, { type: "RWKV_TOGGLE_MANGA_PAGE" }, (res) => sendResponse(res));
       } else {
         sendResponse({ ok: false });
       }
@@ -189,6 +255,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
             image_base64: msg.imageBase64,
             source_lang: msg.sourceLang || "auto",
             target_lang: cfg.targetLang === "en" ? "en" : "zh",
+            output_format: cfg.mangaOutputFormat || "webp",
             domain_hint: msg.domainHint || "",
             prev_context: msg.prevContext || [],
             glossary: userGlossary

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-RWKV-7 1.5B (W8A16) High-Concurrency Universal Webpage & Manga Translation Gateway v1.1.
+RWKV-7 1.5B (W8A16) High-Concurrency Universal Webpage & Manga Translation Gateway v1.2 (Local + Remote + Mobile).
 
 Capabilities:
   1. Smart Bidirectional Route Detection (`EN <-> ZH` & `JA -> ZH`):
@@ -27,8 +27,10 @@ from __future__ import annotations
 import argparse
 import collections
 import hashlib
+import hmac
 import http.client
 import json
+import os
 import re
 import sqlite3
 import threading
@@ -41,7 +43,7 @@ from typing import Dict, List, Optional, Tuple
 from data_glossary import DEFAULT_ACADEMIC_GLOSSARY
 from manga_ocr_engine import MangaVisionEngine, decode_data_url_or_base64
 
-GATEWAY_VERSION = "1.1.0"
+GATEWAY_VERSION = "1.2.0"
 
 RE_KANA = re.compile(r"[\u3040-\u309f\u30a0-\u30ff]")
 RE_KATAKANA_ONLY = re.compile(r"^[\u30a0-\u30ff・ー]+$")
@@ -790,14 +792,36 @@ def make_handler(
 
         def _send_cors(self) -> None:
             self.send_header("Access-Control-Allow-Origin", "*")
-            self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization")
+            self.send_header(
+                "Access-Control-Allow-Headers",
+                "Content-Type, Authorization, X-API-Key, Access-Control-Request-Private-Network",
+            )
             self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+            self.send_header("Access-Control-Allow-Private-Network", "true")
 
-        def _check_auth(self) -> bool:
+        def _check_auth(self, body: Optional[dict] = None) -> bool:
             if not api_key:
                 return True
-            hdr = self.headers.get("Authorization", "")
-            return hdr in {f"Bearer {api_key}", f"DeepL-Auth-Key {api_key}"}
+            candidates: List[str] = []
+            hdr = (self.headers.get("Authorization") or "").strip()
+            if hdr:
+                for prefix in ("Bearer ", "DeepL-Auth-Key "):
+                    if hdr.startswith(prefix):
+                        candidates.append(hdr[len(prefix) :].strip())
+                candidates.append(hdr)
+            x_key = (self.headers.get("X-API-Key") or "").strip()
+            if x_key:
+                candidates.append(x_key)
+            if "?" in self.path:
+                qs = urllib.parse.parse_qs(self.path.split("?", 1)[1])
+                for qk in ("api_key", "auth_key"):
+                    if qk in qs and qs[qk]:
+                        candidates.append(str(qs[qk][-1]).strip())
+            if body and isinstance(body, dict):
+                bk = str(body.get("auth_key") or body.get("api_key") or "").strip()
+                if bk:
+                    candidates.append(bk)
+            return any(hmac.compare_digest(c, api_key) for c in candidates if c)
 
         def _reply_json(self, obj: dict, status: int = 200) -> None:
             raw = json.dumps(obj, ensure_ascii=False).encode("utf-8")
@@ -823,8 +847,11 @@ def make_handler(
                         {
                             "status": "ok",
                             "version": GATEWAY_VERSION,
-                            "backend": client.backend_url,
+                            "backend": client.backend_url if not api_key else "protected",
                             "mode": "w8a16" if not (client.en_adapter or client.ja_adapter) else "adapter",
+                            "auth_required": bool(api_key),
+                            "auth_valid": self._check_auth(),
+                            "manga_webp": True,
                             "en_adapter": client.en_adapter,
                             "ja_adapter": client.ja_adapter,
                             "cache": cache.stats(),
@@ -836,6 +863,9 @@ def make_handler(
                 return
 
             if clean_path == "/v1/models":
+                if not self._check_auth():
+                    self._reply_json({"error": "unauthorized"}, status=401)
+                    return
                 self._reply_json(
                     {
                         "object": "list",
@@ -853,11 +883,13 @@ def make_handler(
             self._reply_json({"error": "not found"}, status=404)
 
         def do_POST(self) -> None:
-            if not self._check_auth():
-                self._reply_json({"error": "unauthorized"}, status=401)
-                return
             clean_path = self.path.split("?", 1)[0]
             length = int(self.headers.get("Content-Length", "0"))
+            header_authed = self._check_auth()
+            # Reject unauthenticated oversized requests early; allow small DeepL form/JSON bodies to carry `auth_key`
+            if not header_authed and (clean_path not in {"/v2/translate", "/translate"} or length > 1_048_576):
+                self._reply_json({"error": "unauthorized"}, status=401)
+                return
             raw_body = self.rfile.read(length) if length > 0 else b"{}"
             ctype = (self.headers.get("Content-Type") or "").lower()
 
@@ -870,6 +902,10 @@ def make_handler(
                 except Exception:
                     self._reply_json({"error": "invalid json"}, status=400)
                     return
+
+            if not header_authed and not self._check_auth(body):
+                self._reply_json({"error": "unauthorized"}, status=401)
+                return
 
             if clean_path.startswith("/v1/feedback"):
                 src = str(body.get("src", "")).strip()
@@ -950,8 +986,17 @@ def make_handler(
                 prev_ctx = body.get("prev_context") or []
 
                 render_image = bool(body.get("render_image", True))
+                raw_fmt = str(body.get("output_format", "webp")).lower().strip()
+                if raw_fmt == "jpg":
+                    raw_fmt = "jpeg"
+                out_fmt = raw_fmt if raw_fmt in {"webp", "jpeg", "png"} else "webp"
+                try:
+                    img_qual = max(50, min(98, int(body.get("image_quality", 86))))
+                except Exception:
+                    img_qual = 86
+
                 img_sha = hashlib.sha256(img_bytes).hexdigest()
-                cache_tag = "v11_inpaint" if render_image else "v11_boxes"
+                cache_tag = f"v12_inpaint_{out_fmt}" if render_image else "v12_boxes"
                 img_cache_key = f"__manga_img_{cache_tag}__:{img_sha}"
                 cached_img = cache.get(img_cache_key, f"{target_lang}:{src_lang}", custom_gloss)
                 if cached_img is not None:
@@ -1012,8 +1057,15 @@ def make_handler(
                 translated_data_url = ""
                 if render_image:
                     try:
-                        translated_data_url, render_ms = manga_engine.inpaint_and_typeset_manga(img_bytes, bubbles)
+                        translated_data_url, render_ms = manga_engine.inpaint_and_typeset_manga(
+                            img_bytes,
+                            bubbles,
+                            quality=img_qual,
+                            output_format=out_fmt,
+                        )
                         v_meta["render_ms"] = render_ms
+                        v_meta["output_format"] = out_fmt
+                        v_meta["payload_kb"] = round((len(translated_data_url) * 3 / 4) / 1024.0, 1)
                     except Exception as e:
                         v_meta["render_error"] = str(e)
 
@@ -1152,7 +1204,7 @@ def main() -> None:
     ap.add_argument("--feedback", type=Path, default=default_root / "data/feedback.jsonl")
     ap.add_argument("--cache-db", default=str(default_root / "data/translation_cache.db"), help="SQLite cache path (empty string to disable)")
     ap.add_argument("--manga-model-dir", type=Path, default=default_root / "models/manga_vision")
-    ap.add_argument("--api-key", default="")
+    ap.add_argument("--api-key", default=os.environ.get("RWKV_API_KEY", ""))
     args = ap.parse_args()
 
     cache_path = Path(args.cache_db) if args.cache_db else None

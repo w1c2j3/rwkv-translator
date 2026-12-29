@@ -1,0 +1,23 @@
+services:
+  rwkv-translator:
+    build: .
+    container_name: rwkv7-translator-remote
+    restart: unless-stopped
+    ports:
+      - "${GATEWAY_PORT:-18080}:18080"
+    environment:
+      - GATEWAY_HOST=0.0.0.0
+      - GATEWAY_PORT=18080
+      - RWKV_API_KEY=${RWKV_API_KEY:-change-me-to-your-secret-key}
+      - HF_ENDPOINT=${HF_ENDPOINT:-https://huggingface.co}
+    volumes:
+      - ./models:/app/models
+      - ./data:/app/data
+      - ./logs:/app/logs
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]

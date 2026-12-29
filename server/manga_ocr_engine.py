@@ -904,12 +904,20 @@ class MangaVisionEngine:
             "bubbles": len(ordered),
         }
 
-    def inpaint_and_typeset_manga(self, image_bytes: bytes, bubbles: List[dict], quality: int = 90) -> Tuple[str, float]:
+    def inpaint_and_typeset_manga(
+        self,
+        image_bytes: bytes,
+        bubbles: List[dict],
+        quality: int = 86,
+        output_format: str = "webp",
+    ) -> Tuple[str, float]:
         """
         True Scanlation Replacement (擦字 + 镶字整图替换):
           1. Pass 1: Erases original Japanese/English ink pixels inside every `text_box_px` using local
              background color + dilated stroke alpha compositing (preserving curved bubble walls & artwork).
           2. Pass 2: Typesets vertical (right-to-left columns) or horizontal Chinese directly onto the page.
+          3. Encodes to crisp low-bandwidth WebP by default (~200 KB/page for fast remote & Android 5G streaming),
+             falling back automatically to JPEG if libwebp is unavailable.
         Returns `(data_url, render_ms)`.
         """
         from PIL import Image, ImageDraw
@@ -972,11 +980,27 @@ class MangaVisionEngine:
             else:
                 _typeset_horizontal_chinese(draw, clean_tr, rbox, fg_rgb, stroke_rgb, in_bubble=in_bub)
 
+        fmt = (output_format or "webp").lower().strip()
         out_buf = io.BytesIO()
-        img.save(out_buf, format="JPEG", quality=quality, optimize=True)
+        mime = "image/jpeg"
+        if fmt == "png":
+            img.save(out_buf, format="PNG", optimize=True)
+            mime = "image/png"
+        elif fmt == "webp":
+            try:
+                img.save(out_buf, format="WEBP", quality=quality, method=4)
+                mime = "image/webp"
+            except Exception:
+                out_buf = io.BytesIO()
+                img.save(out_buf, format="JPEG", quality=quality, optimize=True)
+                mime = "image/jpeg"
+        else:
+            img.save(out_buf, format="JPEG", quality=quality, optimize=True)
+            mime = "image/jpeg"
+
         b64_str = base64.b64encode(out_buf.getvalue()).decode("ascii")
         render_ms = round((time.perf_counter() - t0) * 1000.0, 1)
-        return f"data:image/jpeg;base64,{b64_str}", render_ms
+        return f"data:{mime};base64,{b64_str}", render_ms
 
 
 def decode_data_url_or_base64(raw_str: str) -> bytes:

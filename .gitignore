@@ -7,10 +7,13 @@ models/*/
 bin/
 third_party/
 
-# Runtime logs, SQLite caches & user feedback
+# Runtime logs, SQLite caches, local gateway secrets & build outputs
 logs/
+dist/
 data/*.db*
 data/*.jsonl
+data/remote_api_key.txt
+data/gateway_config.json
 !data/.gitkeep
 
 # Python caches

@@ -57,7 +57,10 @@
 .rwkv-arxiv-banner {
   position: fixed;
   top: 14px;
-  right: 18px;
+  right: 14px;
+  max-width: calc(100vw - 28px);
+  box-sizing: border-box;
+  flex-wrap: wrap;
   z-index: 2147483646;
   background: #1e1b4b;
   color: #f8fafc;
@@ -83,7 +86,8 @@
 .rwkv-selection-tooltip {
   position: fixed;
   z-index: 2147483647;
-  max-width: 440px;
+  max-width: min(440px, calc(100vw - 24px));
+  box-sizing: border-box;
   background: #0f172a;
   color: #f1f5f9;
   padding: 10px 13px;
@@ -209,4 +213,101 @@
 /* Hovering a translated bubble lets the reader peek right through to the original artwork/text */
 .rwkv-manga-bubble:hover {
   opacity: 0.08;
+}
+
+/* v1.2 Android / Touch Draggable Edge Floating Ball & Quick Action Drawer */
+.rwkv-touch-fab-wrap {
+  position: fixed;
+  right: 8px;
+  top: 68%;
+  z-index: 2147483646;
+  display: flex;
+  flex-direction: row-reverse;
+  align-items: center;
+  gap: 7px;
+  font-family: system-ui, -apple-system, sans-serif;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
+}
+
+.rwkv-touch-fab-orb {
+  width: 42px;
+  height: 42px;
+  border-radius: 999px;
+  border: 1.5px solid rgba(165, 180, 252, 0.55);
+  background: rgba(15, 23, 42, 0.84);
+  color: #f8fafc;
+  font-size: 14px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.36);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  cursor: pointer;
+  padding: 0;
+  opacity: 0.86;
+  transition: transform 0.14s ease, opacity 0.14s ease, border-color 0.14s ease, background 0.14s ease;
+}
+
+.rwkv-touch-fab-orb:active,
+.rwkv-touch-fab-wrap.rwkv-fab-open .rwkv-touch-fab-orb {
+  opacity: 1;
+  transform: scale(1.05);
+}
+
+.rwkv-touch-fab-orb.rwkv-fab-web-on {
+  background: linear-gradient(135deg, #3730a3, #4f46e5);
+  border-color: #a5b4fc;
+  opacity: 0.96;
+}
+
+.rwkv-touch-fab-orb.rwkv-fab-manga-on {
+  background: linear-gradient(135deg, #831843, #db2777);
+  border-color: #f9a8d4;
+  opacity: 0.96;
+}
+
+.rwkv-touch-fab-menu {
+  display: none;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border-radius: 12px;
+  background: rgba(15, 23, 42, 0.94);
+  border: 1px solid rgba(148, 163, 184, 0.32);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.42);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+.rwkv-touch-fab-wrap.rwkv-fab-open .rwkv-touch-fab-menu {
+  display: flex;
+}
+
+.rwkv-touch-fab-item {
+  padding: 7px 12px;
+  border-radius: 8px;
+  border: 1px solid rgba(100, 116, 139, 0.38);
+  background: #1e293b;
+  color: #f1f5f9;
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  text-align: center;
+  cursor: pointer;
+}
+
+.rwkv-touch-fab-item.rwkv-item-active-web {
+  background: #4f46e5;
+  border-color: #818cf8;
+  color: #ffffff;
+}
+
+.rwkv-touch-fab-item.rwkv-item-active-manga {
+  background: #be185d;
+  border-color: #f472b6;
+  color: #fdf2f8;
 }
