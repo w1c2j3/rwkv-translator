@@ -1077,6 +1077,11 @@ def make_handler(
                 final_payload = dict(to_cache_obj)
                 final_payload["cached"] = False
                 final_payload["elapsed_ms"] = round((time.perf_counter() - t_all0) * 1000.0, 1)
+                print(
+                    f"[Manga] OK bubbles={len(bubbles)} lang={eff_page_lang} fmt={out_fmt} "
+                    f"kb={v_meta.get('payload_kb', 0)} total_ms={final_payload['elapsed_ms']}",
+                    flush=True,
+                )
 
                 cache.put(
                     src_text=img_cache_key,

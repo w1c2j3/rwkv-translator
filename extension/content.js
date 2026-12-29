@@ -524,9 +524,48 @@
     });
   }
 
+  function isLikelyMangaReaderPage() {
+    const host = (location.hostname || "").toLowerCase();
+    const path = (location.pathname || "").toLowerCase();
+    if (
+      /arxiv\.org|openreview\.net|github\.com|gitlab\.com|wikipedia\.org|stackoverflow\.com|nature\.com|science\.org|ieee\.org|acm\.org|springer\.com/.test(
+        host
+      )
+    ) {
+      return false;
+    }
+    const knownComicSite =
+      /18comic|jmcomic|jm-comic|wnacg|e-hentai|exhentai|nhentai|hitomi|mangadex|pixiv\.net|rawkuma|klmanga|mangaraw|komiic|copymanga|manhuagui|dm5|dlsite|booth\.pm/.test(
+        host
+      ) || /\/(photo|album|manga|comic|chapter|viewer|artworks)\b/.test(path);
+
+    let comicCount = 0;
+    document.querySelectorAll("img, canvas").forEach((el) => {
+      if (comicCount < 5 && isEligibleComicElement(el)) comicCount += 1;
+    });
+    if (knownComicSite && (comicCount >= 1 || document.querySelectorAll("canvas, img.lazy_img, img[data-original], img[data-src]").length >= 2)) {
+      return true;
+    }
+    if (comicCount >= 2) {
+      let longProse = 0;
+      document.querySelectorAll("p").forEach((p) => {
+        if (longProse < 8 && ((p.textContent || "").trim().length >= 80)) longProse += 1;
+      });
+      if (longProse < 6) return true;
+    }
+    return false;
+  }
+
   function togglePageTranslation() {
-    if (pageActive) stopPageTranslation();
-    else startPageTranslation();
+    if (pageActive || mangaPageActive) {
+      if (pageActive) stopPageTranslation();
+      if (mangaPageActive) stopMangaPageTranslation();
+    } else {
+      startPageTranslation();
+      if (isLikelyMangaReaderPage()) {
+        startMangaPageTranslation();
+      }
+    }
   }
 
   function handleSmartAltA() {
@@ -998,9 +1037,11 @@
       return;
     }
 
+    const notifyThisJob = showToastOnDone || !firstMangaJobNotified;
+    if (!firstMangaJobNotified) firstMangaJobNotified = true;
     mangaStates.set(el, { status: "loading", layerEl: null, resizeObs: null, rawPeek: false });
     updateHoverPillLabel(el);
-    if (showToastOnDone) showStatusToast("RWKV 漫译：正在像素擦字并原位镶字...");
+    if (notifyThisJob) showStatusToast("RWKV 漫译：正在识别气泡并原位镶字...");
 
     try {
       const b64 = await captureComicElementBase64(el);
@@ -1053,17 +1094,17 @@
       if (bubbles.length > 0) translatedMangaSet.add(el);
       updateHoverPillLabel(el);
       updateTouchFabUI();
-      if (showToastOnDone) {
+      if (notifyThisJob) {
         showStatusToast(
           bubbles.length > 0
             ? `RWKV 镶字替换完成：${bubbles.length} 个气泡 (${Math.round(resp.data.elapsed_ms || 0)}ms)`
-            : "未检测到对白气泡"
+            : "当前页未检测到对白气泡"
         );
       }
     } catch (err) {
       mangaStates.delete(el);
       updateHoverPillLabel(el);
-      if (showToastOnDone) showStatusToast(`漫译失败: ${err.message || err}`);
+      showStatusToast(`漫译失败: ${err.message || err}`);
     }
   }
 
@@ -1091,11 +1132,28 @@
     }
   }
 
+  let mangaSweepTimer = null;
+  let firstMangaJobNotified = false;
+
+  function scanEligibleComicsForObserver() {
+    if (!mangaPageActive || !mangaObserver) return 0;
+    let count = 0;
+    document.querySelectorAll("img, canvas").forEach((raw) => {
+      const target = resolveComicTarget(raw);
+      if (!target || mangaStates.has(target)) return;
+      if (isEligibleComicElement(target)) {
+        mangaObserver.observe(target);
+        count += 1;
+      }
+    });
+    return count;
+  }
+
   function startMangaPageTranslation() {
     if (mangaPageActive) return;
     mangaPageActive = true;
+    firstMangaJobNotified = false;
     updateTouchFabUI();
-    showStatusToast("RWKV 生肉漫画自动嵌字已开启 (滚动自动预加载)");
 
     mangaObserver = new IntersectionObserver(
       (entries) => {
@@ -1109,9 +1167,19 @@
       { rootMargin: "1500px 0px" }
     );
 
-    document.querySelectorAll("img, canvas").forEach((el) => {
-      if (isEligibleComicElement(el)) mangaObserver.observe(resolveComicTarget(el));
-    });
+    const initialFound = scanEligibleComicsForObserver();
+    showStatusToast(
+      initialFound > 0
+        ? `RWKV 生肉漫画自动镶字已开启 (已发现 ${initialFound} 页，滚动自动预加载)`
+        : "RWKV 生肉漫画自动镶字已开启 (等待漫画图片加载...)"
+    );
+
+    // Periodic sweep catches JMComic async img.onload -> <canvas> resize & lazy-loaded strips without Mutation events
+    if (mangaSweepTimer) clearInterval(mangaSweepTimer);
+    mangaSweepTimer = setInterval(() => {
+      if (!mangaPageActive) return;
+      scanEligibleComicsForObserver();
+    }, 1000);
 
     mangaMutationObs = new MutationObserver((mutations) => {
       if (!mangaPageActive) return;
@@ -1135,6 +1203,10 @@
   function stopMangaPageTranslation() {
     mangaPageActive = false;
     mangaQueue.length = 0;
+    if (mangaSweepTimer) {
+      clearInterval(mangaSweepTimer);
+      mangaSweepTimer = null;
+    }
     if (mangaObserver) {
       mangaObserver.disconnect();
       mangaObserver = null;
@@ -1154,7 +1226,7 @@
     showStatusToast("RWKV 生肉漫画自动镶字已关闭（已恢复原图）");
   }
 
-  // Catch lazy-loaded comic <img> strips below the fold as soon as their image bytes finish loading
+  // Catch lazy-loaded comic <img> strips AND delayed JMComic <canvas> unscrambling draws after img.onload
   document.addEventListener(
     "load",
     (e) => {
@@ -1162,10 +1234,16 @@
       const t = e.target;
       if (!t || (t.tagName !== "IMG" && t.tagName !== "CANVAS")) return;
       if (t.dataset && t.dataset.rwkvMangaSwapping === "1") return;
-      if (mangaStates.has(t)) return;
-      if (isEligibleComicElement(t)) {
-        mangaObserver.observe(resolveComicTarget(t));
-      }
+      const checkLater = () => {
+        if (!mangaPageActive || !mangaObserver) return;
+        const resolved = resolveComicTarget(t);
+        if (resolved && !mangaStates.has(resolved) && isEligibleComicElement(resolved)) {
+          mangaObserver.observe(resolved);
+        }
+      };
+      checkLater();
+      setTimeout(checkLater, 90);
+      setTimeout(checkLater, 420);
     },
     true
   );
