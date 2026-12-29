@@ -1,0 +1,19 @@
+# Model weights & runtime binaries (distributed via HuggingFace / GitHub Releases)
+models/*.pth
+models/*.rwkvq
+models/*.json
+models/*/
+!models/.gitkeep
+bin/
+third_party/
+
+# Runtime logs, SQLite caches & user feedback
+logs/
+data/*.db*
+data/*.jsonl
+!data/.gitkeep
+
+# Python caches
+__pycache__/
+*.py[cod]
+*.zip

@@ -1,0 +1,142 @@
+.rwkv-trans-block {
+  display: block;
+  margin-top: 6px;
+  margin-bottom: 10px;
+  padding: 6px 10px;
+  border-left: 3px solid #4f46e5;
+  background: rgba(79, 70, 229, 0.05);
+  color: inherit;
+  font-size: 0.96em;
+  font-weight: normal;
+  line-height: 1.68;
+  border-radius: 0 6px 6px 0;
+  word-break: break-word;
+  position: relative;
+}
+
+@media (prefers-color-scheme: dark) {
+  .rwkv-trans-block {
+    border-left-color: #818cf8;
+    background: rgba(129, 140, 248, 0.10);
+  }
+}
+
+.rwkv-trans-block[data-route="ja"] {
+  border-left-color: #ec4899;
+  background: rgba(236, 72, 153, 0.06);
+}
+
+.rwkv-trans-loading {
+  opacity: 0.6;
+  font-style: italic;
+}
+
+.rwkv-trans-edit-btn {
+  opacity: 0;
+  transition: opacity 0.15s ease;
+  float: right;
+  margin-left: 8px;
+  padding: 1px 6px;
+  font-size: 11px;
+  border: 1px solid rgba(120, 120, 140, 0.35);
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.rwkv-trans-block:hover .rwkv-trans-edit-btn {
+  opacity: 0.75;
+}
+
+.rwkv-trans-edit-btn:hover {
+  opacity: 1 !important;
+  background: rgba(79, 70, 229, 0.15);
+}
+
+.rwkv-arxiv-banner {
+  position: fixed;
+  top: 14px;
+  right: 18px;
+  z-index: 2147483646;
+  background: #1e1b4b;
+  color: #f8fafc;
+  padding: 10px 14px;
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
+  font-family: system-ui, -apple-system, sans-serif;
+  font-size: 13px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.rwkv-arxiv-banner a {
+  background: #6366f1;
+  color: #ffffff !important;
+  text-decoration: none;
+  padding: 4px 10px;
+  border-radius: 5px;
+  font-weight: 600;
+}
+
+.rwkv-selection-tooltip {
+  position: fixed;
+  z-index: 2147483647;
+  max-width: 440px;
+  background: #0f172a;
+  color: #f1f5f9;
+  padding: 10px 13px;
+  border-radius: 8px;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
+  font-family: system-ui, -apple-system, sans-serif;
+  font-size: 13.5px;
+  line-height: 1.55;
+  border: 1px solid rgba(148, 163, 184, 0.25);
+}
+
+.rwkv-status-toast {
+  position: fixed;
+  top: 16px;
+  right: 18px;
+  z-index: 2147483647;
+  background: rgba(15, 23, 42, 0.92);
+  color: #e2e8f0;
+  padding: 7px 13px;
+  border-radius: 999px;
+  border: 1px solid rgba(129, 140, 248, 0.45);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.28);
+  font-family: system-ui, -apple-system, sans-serif;
+  font-size: 12.5px;
+  font-weight: 500;
+  pointer-events: none;
+}
+
+.rwkv-orig-hidden {
+  display: none !important;
+}
+
+.rwkv-sel-quick-btn {
+  position: fixed;
+  z-index: 2147483647;
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  border: 1px solid rgba(165, 180, 252, 0.5);
+  background: linear-gradient(135deg, #312e81, #4f46e5);
+  color: #f8fafc;
+  font-size: 12.5px;
+  font-weight: 700;
+  line-height: 24px;
+  text-align: center;
+  cursor: pointer;
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.35);
+  user-select: none;
+  font-family: system-ui, -apple-system, sans-serif;
+  padding: 0;
+}
+
+.rwkv-sel-quick-btn:hover {
+  background: linear-gradient(135deg, #4338ca, #6366f1);
+  transform: scale(1.06);
+}

@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <style>
+    body {
+      width: 325px;
+      margin: 0;
+      padding: 14px;
+      font-family: system-ui, -apple-system, sans-serif;
+      background: #0f172a;
+      color: #f8fafc;
+      font-size: 13px;
+    }
+    h3 {
+      margin: 0 0 8px 0;
+      font-size: 15px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .badge {
+      font-size: 11px;
+      background: #312e81;
+      color: #c7d2fe;
+      padding: 2px 7px;
+      border-radius: 99px;
+    }
+    .status-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 11.5px;
+      color: #94a3b8;
+      margin-bottom: 8px;
+    }
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #64748b;
+      display: inline-block;
+      flex-shrink: 0;
+    }
+    .dot.ok { background: #22c55e; box-shadow: 0 0 6px #22c55e88; }
+    .dot.err { background: #ef4444; }
+    label {
+      display: block;
+      margin-top: 9px;
+      margin-bottom: 4px;
+      color: #94a3b8;
+      font-size: 12px;
+    }
+    input[type="text"], input[type="password"], select, textarea {
+      width: 100%;
+      box-sizing: border-box;
+      padding: 6px 8px;
+      border-radius: 6px;
+      border: 1px solid #334155;
+      background: #1e293b;
+      color: #f8fafc;
+      font-size: 12.5px;
+      font-family: inherit;
+    }
+    textarea {
+      resize: vertical;
+      min-height: 58px;
+      font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+      font-size: 11.5px;
+    }
+    button.primary {
+      margin-top: 4px;
+      width: 100%;
+      padding: 8.5px;
+      border: none;
+      border-radius: 6px;
+      background: #4f46e5;
+      color: #fff;
+      font-weight: 600;
+      cursor: pointer;
+      font-size: 13px;
+    }
+    button.primary:hover { background: #4338ca; }
+    .check-row {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      margin-top: 8px;
+      font-size: 12px;
+      color: #cbd5e1;
+      cursor: pointer;
+      user-select: none;
+    }
+    .check-row input { margin: 0; accent-color: #6366f1; }
+    details {
+      margin-top: 10px;
+      border-top: 1px solid #1e293b;
+      padding-top: 8px;
+    }
+    summary {
+      cursor: pointer;
+      color: #94a3b8;
+      font-size: 12px;
+      user-select: none;
+    }
+    summary:hover { color: #e2e8f0; }
+    .hint {
+      margin-top: 9px;
+      font-size: 11.5px;
+      color: #64748b;
+      line-height: 1.45;
+    }
+  </style>
+</head>
+<body>
+  <h3>RWKV-7 1.5B 翻译器 <span class="badge">W8A16</span></h3>
+  <div class="status-row"><span id="statusDot" class="dot"></span><span id="statusText">检测本地网关...</span></div>
+  <button id="toggleBtn" class="primary">开启 / 关闭 当前页翻译 (Alt+A)</button>
+
+  <label>翻译方向 / 目标语言</label>
+  <select id="targetLangSelect">
+    <option value="auto">智能双向 (英/日 → 中，中文页/划词 → 英)</option>
+    <option value="zh">强制译为简体中文 (英 / 日 → 中)</option>
+    <option value="en">强制译为英文 (中 → 英)</option>
+  </select>
+
+  <label>排版显示模式</label>
+  <select id="displayModeSelect">
+    <option value="bilingual">双语对照 (保留原文 + 下方译文)</option>
+    <option value="replace">沉浸仅看译文 (隐藏原文，悬停译文看原文)</option>
+  </select>
+
+  <label class="check-row">
+    <input type="checkbox" id="autoDomainCheck" />
+    <span id="autoDomainLabel">在此网站自动开启网页翻译</span>
+  </label>
+  <label class="check-row">
+    <input type="checkbox" id="selIconCheck" checked />
+    <span>鼠标划词后显示快捷「译」小图标</span>
+  </label>
+
+  <details>
+    <summary>高级设置：自定义术语表 / 路由 / 网关</summary>
+    <label>自定义术语表 (每行一条 <code>原文=译文</code>)</label>
+    <textarea id="customGlossary" placeholder="シルフィア=希尔菲娅&#10;state tuning=状态微调"></textarea>
+
+    <label>源语言通道策略</label>
+    <select id="routeSelect">
+      <option value="auto">自动识别 (学术网页 / 中文 / 日语二次元)</option>
+      <option value="en_academic_web">强制中英通道 (EN ↔ ZH)</option>
+      <option value="ja_acg">强制日语二次元 (JA → ZH)</option>
+    </select>
+
+    <label>翻译网关地址 (同时兼容 DeepL / OpenAI 接口)</label>
+    <input id="gatewayUrl" type="text" placeholder="http://127.0.0.1:18080" />
+
+    <label>API Key (可选)</label>
+    <input id="apiKey" type="password" placeholder="留空则无鉴权" />
+  </details>
+
+  <div class="hint">
+    统一快捷键 <b>Alt + A</b>：未选中文字时一键开关整页翻译；选中文字按 <b>Alt + A</b>（或点划词浮标）即时秒翻；悬停译文点「修译」立即写入持久缓存。
+  </div>
+  <script src="popup.js"></script>
+</body>
+</html>

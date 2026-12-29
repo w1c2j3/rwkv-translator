@@ -1,0 +1,53 @@
+{
+  "manifest_version": 3,
+  "name": "RWKV-7 Parallel Translator (EN↔ZH & JA→ZH)",
+  "version": "1.0.0",
+  "description": "Open-source private RWKV-7 1.5B (W8A16) bidirectional translator with LaTeX/code/DOM fidelity, custom glossary & ACG support.",
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "permissions": [
+    "storage",
+    "activeTab",
+    "contextMenus",
+    "scripting",
+    "tabs"
+  ],
+  "host_permissions": [
+    "<all_urls>",
+    "http://127.0.0.1/*",
+    "http://localhost/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "RWKV-7 Parallel Translator (Alt+A 整页双语 / 划词秒翻)",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png",
+      "48": "icons/icon48.png"
+    }
+  },
+  "commands": {
+    "toggle-page": {
+      "suggested_key": {
+        "default": "Alt+A",
+        "windows": "Alt+A"
+      },
+      "description": "Alt+A 快捷键：有选中文本时划词翻译，无选中时开关当前页双语对照"
+    }
+  },
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": ["content.js"],
+      "css": ["content.css"],
+      "run_at": "document_idle"
+    }
+  ]
+}

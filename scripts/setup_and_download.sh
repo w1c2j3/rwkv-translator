@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+# One-click Linux / WSL2 setup:
+#   1. Downloads RWKV-7 1.5B Translator W8A16 weight (1.60 GiB) from HuggingFace (RWKV-OpenWorks/RWKV7-1.5B-Translator)
+#   2. Downloads prebuilt Linux x64 CUDA 12.9 rwkv_lighting_cuda binary (or builds from source as fallback)
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+mkdir -p "${ROOT}/models" "${ROOT}/bin"
+
+W8_FILE="${ROOT}/models/rwkv7-g1n-1.5b-translator.w8a16.rwkvq"
+EXPECTED_SHA256="ed20aba9116420ed8ce4bc8b085e0a759aaa4527a9bfd5e0094f2269291d659e"
+HF_REPO="${HF_REPO:-RWKV-OpenWorks/RWKV7-1.5B-Translator}"
+HF_ENDPOINT="${HF_ENDPOINT:-https://huggingface.co}"
+
+echo "=== [1/2] Checking W8A16 Model Weight (1.60 GiB) ==="
+if [[ -s "$W8_FILE" ]]; then
+  echo "  -> Already present: $W8_FILE"
+else
+  AUTH_ARGS=()
+  if [[ -n "${HF_TOKEN:-}" ]]; then
+    AUTH_ARGS=(-H "Authorization: Bearer ${HF_TOKEN}")
+  fi
+  URL="${HF_ENDPOINT%/}/${HF_REPO}/resolve/main/rwkv7-g1n-1.5b-translator.w8a16.rwkvq"
+  echo "  -> Downloading from ${URL} ..."
+  if ! curl -fL --retry 3 "${AUTH_ARGS[@]}" "$URL" -o "${W8_FILE}.tmp"; then
+    MIRROR_URL="https://hf-mirror.com/${HF_REPO}/resolve/main/rwkv7-g1n-1.5b-translator.w8a16.rwkvq"
+    echo "  -> Retrying via mirror ${MIRROR_URL} ..."
+    curl -fL --retry 3 "${AUTH_ARGS[@]}" "$MIRROR_URL" -o "${W8_FILE}.tmp"
+  fi
+  ACTUAL_SHA="$(sha256sum "${W8_FILE}.tmp" | awk '{print $1}')"
+  if [[ "$ACTUAL_SHA" != "$EXPECTED_SHA256" ]]; then
+    echo "ERROR: SHA-256 mismatch! Expected ${EXPECTED_SHA256}, got ${ACTUAL_SHA}"
+    rm -f "${W8_FILE}.tmp"
+    exit 1
+  fi
+  mv -f "${W8_FILE}.tmp" "$W8_FILE"
+  echo "  -> Verified SHA-256 OK: ${W8_FILE}"
+fi
+
+echo "=== [2/2] Checking Native CUDA Server (rwkv_lighting_cuda) ==="
+if [[ -x "${ROOT}/bin/rwkv_lighting_cuda" ]] || command -v rwkv_lighting_cuda >/dev/null 2>&1; then
+  echo "  -> rwkv_lighting_cuda binary already available."
+else
+  echo "  -> Downloading prebuilt Linux x64 CUDA 12.9 release (v1.8.25)..."
+  TAR_URL="https://github.com/w1c2j3/rwkv_lightning_cuda/releases/download/v1.8.25/rwkv-lightning-v1.8.25-linux-x64-cuda12.9.tar.gz"
+  if curl -fL --retry 2 "$TAR_URL" -o /tmp/rwkv-lightning-linux.tar.gz; then
+    tar -xzf /tmp/rwkv-lightning-linux.tar.gz -C "${ROOT}/bin"
+    rm -f /tmp/rwkv-lightning-linux.tar.gz
+    BIN_FOUND="$(find "${ROOT}/bin" -type f -name 'rwkv_lighting_cuda' | head -n 1 || true)"
+    if [[ -n "$BIN_FOUND" && "$BIN_FOUND" != "${ROOT}/bin/rwkv_lighting_cuda" ]]; then
+      ln -sf "$BIN_FOUND" "${ROOT}/bin/rwkv_lighting_cuda"
+    fi
+    chmod +x "${ROOT}/bin/rwkv_lighting_cuda"
+    echo "  -> Installed prebuilt ${ROOT}/bin/rwkv_lighting_cuda"
+  else
+    echo "  -> Prebuilt download failed; building from source..."
+    mkdir -p "${ROOT}/third_party"
+    git clone --depth 1 https://github.com/w1c2j3/rwkv_lightning_cuda.git "${ROOT}/third_party/rwkv_lightning_cuda"
+    cmake -S "${ROOT}/third_party/rwkv_lightning_cuda" -B "${ROOT}/third_party/rwkv_lightning_cuda/build-server" -DCMAKE_BUILD_TYPE=Release
+    cmake --build "${ROOT}/third_party/rwkv_lightning_cuda/build-server" --target rwkv_lighting_cuda -j"$(nproc)"
+    cp -f "${ROOT}/third_party/rwkv_lightning_cuda/build-server/rwkv_lighting_cuda" "${ROOT}/bin/rwkv_lighting_cuda"
+  fi
+fi
+
+echo ""
+echo "Setup complete! Start the local translation stack anytime with:"
+echo "  ./scripts/start_local_stack.sh"
