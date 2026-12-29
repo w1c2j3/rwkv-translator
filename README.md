@@ -1,4 +1,4 @@
-# RWKV-7 1.5B Parallel Webpage, Raw Manga & Doujinshi Translator (`EN ↔ ZH` & `JA → ZH`)
+# RWKV-7 1.5B Parallel Webpage & Manga Translator (`EN ↔ ZH` & `JA → ZH`)
 
 **English** | **[简体中文](README_zh.md)**
 
@@ -8,11 +8,11 @@
 [![W8A16 Footprint](https://img.shields.io/badge/W8A16-1.60%20GiB%20%7C%202.38%20GiB%20VRAM-success)](#6-bf16-vs-w8a16-quantization-footprint)
 [![APIs](https://img.shields.io/badge/API-Browser%20Batch%20%7C%20Manga%20OCR%20%7C%20DeepL%20%7C%20OpenAI-purple)](#5-universal-ecosystem-integration-zotero--pot--bob--calibre--manga)
 
-A 100% private, uncensored local, zero-KV-cache **RWKV-7 `1.5B` (`BlinkDL/rwkv7-g1`)** webpage, raw manga & doujinshi (`同人志 / 本子`) translation stack combining:
-1. **`RWKV-7 1.5B` Trilingual Model (`W8A16`, `1.60 GiB`)**: Supports smart bidirectional `EN ↔ ZH` and `JA → ZH` across academic papers, developer documentation, news, light novels, raw manga, doujinshi, and Galgame/ACG dialogue—outperforming `Qwen2.5-1.5B-Instruct`, `NLLB-200-1.3B`, and **`2x`-larger `Qwen2.5-3B-Instruct`** on 8-benchmark mean `COMET-22` (`84.68` vs `83.76`) at **`5x–8x` higher batch throughput** and **`2.38 GiB` resident VRAM**.
+A private, zero-KV-cache, ultra-high-concurrency **RWKV-7 `1.5B` (`BlinkDL/rwkv7-g1`)** webpage & raw manga translation stack combining:
+1. **`RWKV-7 1.5B` Trilingual Model (`W8A16`, `1.60 GiB`)**: Supports smart bidirectional `EN ↔ ZH` and `JA → ZH` across academic papers, developer documentation, news, light novels, manga, and ACG dialogue—outperforming `Qwen2.5-1.5B-Instruct`, `NLLB-200-1.3B`, and **`2x`-larger `Qwen2.5-3B-Instruct`** on 8-benchmark mean `COMET-22` (`84.68` vs `83.76`) at **`5x–8x` higher batch throughput** and **`2.38 GiB` resident VRAM**.
 2. **PC & Android Browser Extension (`v1.2.0`)**:
-   - **`Alt + A` Webpage & Selection Translation**: Full-page bilingual/immersive toggle when nothing is selected (and auto-activates comic typesetting on manga/doujinshi reader sites); instant floating tooltip when text is highlighted; 100% KaTeX/MathJax/inline-code/link `<xN/>` DOM preservation and Japanese `<ruby>` furigana stripping.
-   - **`Alt + M` In-Browser Raw Manga, Doujinshi (`本子`, Japanese & English-First), Webtoon & Comic Pixel-Inpaint Typesetting**: Pure-ONNX speech-bubble detection + **hybrid per-bubble EN + JA OCR** (ALL-CAPS comic lettering, cross-line word de-hyphenation, dark-box auto-inversion `RapidOCR` + batched Japanese `Manga-OCR` on the same page at **`0 MiB` extra GPU VRAM**) + zero-bias `float32` gradient ink erasure (`擦字`) + geometry-adaptive vertical/horizontal Chinese typesetting (`镶字`) that **replaces the entire `<img>` or scrambled `<canvas>` in-place** (JMComic/`18comic`, `wnacg`, E-Hentai/ExHentai, Pixiv, MangaDex, Twitter/X), streamed in low-bandwidth **WebP**.
+   - **`Alt + A` Webpage & Selection Translation**: Full-page bilingual/immersive toggle when nothing is selected; instant floating tooltip when text is highlighted; 100% KaTeX/MathJax/inline-code/link `<xN/>` DOM preservation and Japanese `<ruby>` furigana stripping.
+   - **`Alt + M` In-Browser Manga, Doujinshi, Webtoon & Comic Pixel-Inpaint Typesetting**: Supports both Japanese raw and English-first chapters via pure-ONNX speech-bubble detection + **hybrid per-bubble EN + JA OCR** (**`0 MiB` extra GPU VRAM**) + zero-bias `float32` gradient ink erasure (`擦字`) + geometry-adaptive vertical/horizontal Chinese typesetting (`镶字`) that **replaces the entire `<img>` or `<canvas>` in-place**, streamed in low-bandwidth **WebP**.
    - **Remote GPU Server & Android Touch Floating Ball *(New in `v1.2.0`)***: Deploy the model on any remote Linux/Docker GPU server or share a home Windows GPU over LAN / Tailscale / Cloudflare HTTPS Tunnel (`--api-key` auth + PNA headers), and use it directly on **Android mobile browsers** (Lemur Browser, Kiwi, Edge Android, Firefox for Android) via a draggable edge **Touch Floating Ball (`译 / 漫`)**.
 3. **Universal Local Translation Gateway (`server/gateway.py`)**: Persistent SQLite WAL + RAM LRU cache (covering both text segments and whole-image SHA-256 manga pages), instant human-in-the-loop `"修译"` override, plus built-in **DeepL (`/v2/translate`, `/translate`)** and **OpenAI (`/v1/chat/completions`)** endpoints for **Zotero PDF Translate**, **Pot / Bob**, **BallonsTranslator**, and **Calibre**.
 
@@ -20,7 +20,7 @@ A 100% private, uncensored local, zero-KV-cache **RWKV-7 `1.5B` (`BlinkDL/rwkv7-
 
 ## Live Demo Showcase
 
-### 1. In-Browser Raw Manga, Doujinshi & Webcomic Pixel Erasure + Scanlation Typesetting (`Alt + A` / `Alt + M` / Touch Floating Ball)
+### 1. In-Browser Raw Manga & Webcomic Pixel Erasure + Scanlation Typesetting (`Alt + M` / Touch Floating Ball)
 <p align="center">
   <img src="assets/demo_manga_bw.jpg" alt="RWKV-7 B&W Manga Raw vs In-Place Vertical Scanlation" width="96%" />
 </p>
@@ -106,12 +106,12 @@ cd rwkv-translator
 
 ---
 
-## 4. In-Browser Raw Manga, Doujinshi & `<canvas>` Speech-Bubble Translation (`v1.2.0`)
+## 4. In-Browser Manga & `<canvas>` Speech-Bubble Translation (`v1.2.0`)
 
-Translate raw Japanese manga, doujinshi (`同人志 / 本子`, both Japanese raw and English-first scanlations), long-strip webtoons, and Western comics directly inside the webpage with 100% private local inference:
+Translate raw Japanese manga, doujinshi, English-first chapters, long-strip webtoons, and Western comics directly inside the webpage:
 - **Full-Chapter Scroll Preload (`Alt + M`)**: Press **`Alt + M`** (or click **`开启 / 关闭 生肉漫画图片嵌字`** in the popup) to automatically detect, OCR, translate, and typeset every comic image or `<canvas>` as you scroll (`1500 px` lookahead queue).
 - **Single-Image On-Demand (`漫译` Hover Pill / Right-Click)**: Hover any comic image or `<canvas>` and click the top-right **`漫译`** pill (or right-click → **`RWKV 漫译`**) to erase the original Japanese/English strokes and bake vertical/horizontal Chinese typesetting directly into the image (`<img>` or `<canvas>` full replacement, preserving curved bubble walls and tails); click **`看原图`** anytime to toggle back to the untouched raw page.
-- **Anti-Hotlink & Scrambled `<canvas>` Support**: Automatically handles cross-origin CDN images requiring strict `Referer` headers (e.g. Pixiv `i.pximg.net`), tall vertical webtoon tiling, and MD5 horizontal-slice scrambled `<canvas>` comic pages (e.g. JMComic / `18comic`).
+- **Anti-Hotlink & Sliced `<canvas>` Support**: Automatically handles cross-origin CDN images requiring strict `Referer` headers (e.g. Pixiv `i.pximg.net`), tall vertical webtoon tiling, and horizontal-slice scrambled `<canvas>` comic viewers.
 - **Zero Extra GPU VRAM**: Runs `ogkalu/comic-text-and-bubble-detector` (`INT8` RT-DETR-v2) + batched `Manga-OCR` (`ViT + char-BERT`) on CPU ONNX Runtime (`~330 ms/page`), keeping total GPU VRAM locked at **`2.38 GiB`**.
 
 ---
