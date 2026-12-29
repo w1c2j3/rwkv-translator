@@ -31,6 +31,12 @@ from typing import Dict, List, Optional, Tuple
 RE_KANA = re.compile(r"[\u3040-\u309f\u30a0-\u30ff]")
 RE_CJK = re.compile(r"[\u4e00-\u9fff]")
 RE_LATIN = re.compile(r"[A-Za-z]")
+RE_EN_VOWEL_WORD = re.compile(r"[A-Za-z]*[AEIOUaeiouYy][A-Za-z]*")
+EN_KEEP_HYPHEN_PREFIXES = {
+    "self", "well", "non", "ex", "half", "all", "co", "mid", "pre", "post",
+    "anti", "pro", "sub", "cross", "high", "low", "full", "part", "old", "new",
+}
+HORIZ_FORBIDDEN_START = set("，。、！？；：）》」』】”’.,!?;:)]}")
 RE_NOISE_ONLY = re.compile(r"^[\s\d.,;:!?()\[\]{}<>+\-*/=^_|~`@#$%&\"'\\…—–―・。「」『』【】《》、！？♡♪☆★]+$")
 RE_IMPOSSIBLE_VOICED_VOWEL = re.compile(r"[\u3099\u309a]|[あいうえおアイウエオ]゙")
 RE_REPEATED_BIGRAM = re.compile(r"(.{2,3})\1\1")
@@ -680,56 +686,110 @@ def _typeset_vertical_chinese(
 
 
 def _wrap_horizontal_lines(text: str, font, max_w: float) -> List[str]:
+    text = re.sub(r"\.{3,}", "……", text)
     lines: List[str] = []
     for para in text.splitlines() or [text]:
         para = para.strip()
         if not para:
             continue
         cur = ""
-        # Tokenize into English words or single CJK characters so both wrap naturally
-        tokens = re.findall(r"[A-Za-z0-9']+|\s+|.", para)
+        tokens = re.findall(r"…+|\.{2,}|[A-Za-z0-9']+|\s+|.", para)
         for tok in tokens:
             cand = cur + tok
             if cur and font.getlength(cand.strip()) > max_w:
-                lines.append(cur.strip())
-                cur = tok.lstrip()
+                # Kinsoku Shori: keep closing/pause punctuation attached or pull 1 char down
+                tok_s = tok.strip()
+                if tok_s in HORIZ_FORBIDDEN_START and len(cur.strip()) >= 2:
+                    trimmed = cur.rstrip()
+                    carry = trimmed[-1]
+                    lines.append(trimmed[:-1].strip())
+                    cur = carry + tok_s
+                else:
+                    lines.append(cur.strip())
+                    cur = tok.lstrip()
             else:
                 cur = cand
         if cur.strip():
-            lines.append(cur.strip())
+            s_cur = cur.strip()
+            if len(s_cur) == 1 and s_cur in HORIZ_FORBIDDEN_START and lines:
+                lines[-1] = lines[-1] + s_cur
+            else:
+                lines.append(s_cur)
     return lines or [text.strip()]
 
 
-def _typeset_horizontal_chinese(draw, text: str, box: List[float], fg_rgb: Tuple[int, int, int], stroke_rgb: Tuple[int, int, int], in_bubble: bool) -> None:
-    """Renders centered horizontal multi-line dialogue inside wide speech bubbles or Western comics."""
+def _typeset_horizontal_chinese(
+    draw,
+    text: str,
+    box: List[float],
+    fg_rgb: Tuple[int, int, int],
+    stroke_rgb: Tuple[int, int, int],
+    in_bubble: bool,
+    bubble_box: Optional[List[float]] = None,
+    orig_tbox: Optional[List[float]] = None,
+    page_ref_side: int = 1200,
+) -> None:
+    """Renders centered horizontal multi-line dialogue inside wide speech bubbles, Webtoons, or Western comics."""
     bx1, by1, bx2, by2 = box
     bw = max(24.0, bx2 - bx1)
     bh = max(20.0, by2 - by1)
 
-    max_font = min(38, max(12, int(min(bh * 0.58, bw * 0.35))))
-    min_font = 11
+    res_max = max(30, min(68, int(round(page_ref_side * 0.032))))
+    res_min = max(11, min(20, int(round(page_ref_side * 0.011))))
+    max_font = min(res_max, max(res_min + 1, int(min(bh * 0.56, bw * 0.34))))
+    min_font = res_min
     chosen_fs = min_font
     chosen_lines = [text]
 
+    is_rect_narration = False
+    if bubble_box is not None and orig_tbox is not None:
+        b_area = max(1.0, (bubble_box[2] - bubble_box[0]) * (bubble_box[3] - bubble_box[1]))
+        t_area = max(0.0, (orig_tbox[2] - orig_tbox[0]) * (orig_tbox[3] - orig_tbox[1]))
+        if (t_area / b_area) >= 0.54 or (bubble_box[2] - bubble_box[0]) >= (bubble_box[3] - bubble_box[1]) * 1.9:
+            is_rect_narration = True
+
     for fs in range(max_font, min_font - 1, -1):
         font = _load_cjk_font(fs)
-        lines = _wrap_horizontal_lines(text, font, bw * 0.94)
-        line_h = fs * 1.22
+        # Target a balanced multi-line block aspect ratio inside round/oval bubbles rather than 1 edge-to-edge line
+        if in_bubble and not is_rect_narration and len(text) >= 7 and bh >= fs * 2.3:
+            ideal_w = math.sqrt(max(1.0, len(text)) * (fs * 1.05) * (fs * 1.24) * (bw / max(1.0, bh))) * 1.18
+            wrap_w = min(bw * 0.90, max(fs * 4.2, ideal_w))
+        else:
+            wrap_w = bw * 0.94
+        lines = _wrap_horizontal_lines(text, font, wrap_w)
+        line_h = fs * 1.24
+        total_h = len(lines) * line_h
         max_lw = max((font.getlength(ln) for ln in lines), default=0.0)
-        if len(lines) * line_h <= bh * 0.96 and max_lw <= bw * 0.98:
-            chosen_fs = fs
-            chosen_lines = lines
-            break
+        if total_h > bh * 0.95 or max_lw > bw * 0.96:
+            continue
+        if in_bubble and bubble_box is not None and not is_rect_narration:
+            ubw = max(20.0, bubble_box[2] - bubble_box[0])
+            ubh = max(20.0, bubble_box[3] - bubble_box[1])
+            ellipse_norm = (max_lw / (0.76 * ubw)) ** 2 + (total_h / (0.76 * ubh)) ** 2
+            if ellipse_norm > 1.0:
+                continue
+        chosen_fs = fs
+        chosen_lines = lines
+        break
     else:
         font = _load_cjk_font(chosen_fs)
-        chosen_lines = _wrap_horizontal_lines(text, font, bw * 0.96)
+        chosen_lines = _wrap_horizontal_lines(text, font, bw * 0.95)
 
     font = _load_cjk_font(chosen_fs)
-    line_h = chosen_fs * 1.22
+    line_h = chosen_fs * 1.24
     total_h = len(chosen_lines) * line_h
-    cx = 0.5 * (bx1 + bx2)
-    start_y = 0.5 * (by1 + by2) - 0.5 * total_h
-    stroke_w = max(1, chosen_fs // 15) if in_bubble else max(2, chosen_fs // 10)
+    if in_bubble and bubble_box is not None and orig_tbox is not None and not is_rect_narration:
+        cx = 0.60 * (0.5 * (orig_tbox[0] + orig_tbox[2])) + 0.40 * (0.5 * (bubble_box[0] + bubble_box[2]))
+        cy = 0.60 * (0.5 * (orig_tbox[1] + orig_tbox[3])) + 0.40 * (0.5 * (bubble_box[1] + bubble_box[3]))
+    elif in_bubble and bubble_box is not None:
+        cx = 0.5 * (bubble_box[0] + bubble_box[2])
+        cy = 0.5 * (bubble_box[1] + bubble_box[3])
+    else:
+        cx = 0.5 * (bx1 + bx2)
+        cy = 0.5 * (by1 + by2)
+    start_y = cy - 0.5 * total_h
+    is_dark_fg = (0.299 * fg_rgb[0] + 0.587 * fg_rgb[1] + 0.114 * fg_rgb[2]) < 128.0
+    stroke_w = 0 if (in_bubble and is_dark_fg) else max(2, chosen_fs // 10)
 
     for i, ln in enumerate(chosen_lines):
         lw = font.getlength(ln)
@@ -924,25 +984,115 @@ class MangaVisionEngine:
             out_texts.append(txt)
         return out_texts
 
-    def _run_english_ocr_crop(self, crop) -> str:
+    def _run_english_ocr_crop_detail(self, crop) -> Tuple[str, float, int, float]:
+        """
+        Runs RapidOCR on a single bubble crop with:
+          - Dark-background auto-inversion (so white-on-black narration boxes read cleanly),
+          - 2x bicubic upscaling on small crops (so 1-word shouts like `HUH?!` or `NO!` aren't missed by DBNet),
+          - Cross-line word de-hyphenation (`RIDICU-` + `LOUS!` -> `RIDICULOUS!`),
+          - ALL-CAPS comic lettering normalization & leading stutter cleanup (`W-What` -> `What`).
+        Returns `(cleaned_text, mean_conf, english_word_count, latin_ratio)`.
+        """
         import numpy as np
-        from PIL import ImageOps
+        from PIL import Image, ImageOps
 
         rocr = self._get_rapid_ocr()
         if rocr is None:
-            return ""
-        padded = ImageOps.expand(crop.convert("RGB"), border=16, fill=(255, 255, 255))
+            return "", 0.0, 0, 0.0
+
+        rgb = crop.convert("RGB")
+        arr_c = np.asarray(rgb, dtype=np.float32)
+        gh, gw, _ = arr_c.shape
+        core = arr_c[max(0, gh // 5) : max(1, gh - gh // 5), max(0, gw // 5) : max(1, gw - gw // 5)]
+        med_lum = float(np.median(0.299 * core[:, :, 0] + 0.587 * core[:, :, 1] + 0.114 * core[:, :, 2])) if core.size else 240.0
+        if med_lum < 105.0:
+            rgb = ImageOps.invert(rgb)
+
+        # Upscale small crops & apply 1.26x horizontal stretch so PP-OCRv4 CTC preserves inter-word spaces on bold ALL-CAPS comic fonts
+        scale_y = 2.0 if min(rgb.size[0], rgb.size[1]) < 140 else 1.25
+        scale_x = scale_y * 1.26
+        rgb = rgb.resize(
+            (max(16, int(round(rgb.size[0] * scale_x))), max(16, int(round(rgb.size[1] * scale_y)))),
+            Image.Resampling.BICUBIC,
+        )
+
+        padded = ImageOps.expand(rgb, border=20, fill=(255, 255, 255))
         res, _ = rocr(np.asarray(padded))
         if not res:
-            return ""
-        lines = sorted(res, key=lambda r: (min(pt[1] for pt in r[0]), min(pt[0] for pt in r[0])))
-        joined = " ".join(str(r[1]).strip() for r in lines if float(r[2]) >= 0.45 and str(r[1]).strip())
+            return "", 0.0, 0, 0.0
+
+        # Group detected fragments into horizontal reading lines (top-to-bottom, left-to-right within same row)
+        raw_items = []
+        for r in res:
+            sc = float(r[2])
+            tx = str(r[1]).strip()
+            if sc < 0.45 or not tx:
+                continue
+            ys = [pt[1] for pt in r[0]]
+            xs = [pt[0] for pt in r[0]]
+            raw_items.append((0.5 * (min(ys) + max(ys)), max(8.0, max(ys) - min(ys)), min(xs), tx, sc))
+        if not raw_items:
+            return "", 0.0, 0, 0.0
+
+        raw_items.sort(key=lambda it: it[0])
+        line_rows: List[List[Tuple[float, float, float, str, float]]] = []
+        for it in raw_items:
+            if line_rows and abs(it[0] - line_rows[-1][0][0]) <= 0.55 * max(it[1], line_rows[-1][0][1]):
+                line_rows[-1].append(it)
+            else:
+                line_rows.append([it])
+
+        ordered_lines: List[str] = []
+        confs: List[float] = []
+        for row in line_rows:
+            row.sort(key=lambda it: it[2])
+            ordered_lines.append(" ".join(it[3] for it in row))
+            confs.extend(it[4] for it in row)
+
+        # Merge cross-line hyphenated words (`RIDICU-` + `LOUS!` -> `RIDICULOUS!`) while preserving `W-WAIT` / `self-made`
+        joined = ""
+        for idx, ln in enumerate(ordered_lines):
+            if idx == 0:
+                joined = ln
+                continue
+            m_end = re.search(r"([A-Za-z]{2,})-$", joined)
+            m_nxt = re.match(r"^([A-Za-z]{2,})(.*)$", ln)
+            if m_end and m_nxt and m_end.group(1).lower() not in EN_KEEP_HYPHEN_PREFIXES:
+                joined = joined[:-1] + ln
+            else:
+                joined = joined + " " + ln
+
+        joined = re.sub(r"\s+", " ", joined).strip()
         letters = RE_LATIN.findall(joined)
-        if len(letters) >= 5 and sum(1 for c in letters if c.isupper()) / len(letters) >= 0.75:
-            joined = joined.capitalize()
-            joined = re.sub(r"([.!?]\s+)([a-z])", lambda m: m.group(1) + m.group(2).upper(), joined)
+        non_ws = re.sub(r"\s+", "", joined)
+        non_punct = re.sub(r"[\W\d_]+", "", non_ws)
+        latin_ratio = len(letters) / max(1, len(non_punct)) if non_punct else 0.0
+
+        # Normalize ALL-CAPS Western/scanlation comic lettering into natural sentence case (excluding `'` apostrophes!)
+        if len(letters) >= 4 and sum(1 for c in letters if c.isupper()) / len(letters) >= 0.72:
+            joined = joined.lower()
+            joined = re.sub(r'(^\s*|[.!?…]\s+|["“(\[]\s*)([a-z])', lambda m: m.group(1) + m.group(2).upper(), joined)
             joined = re.sub(r"\bi\b", "I", joined)
-        return joined.strip()
+
+        # Restore spaces dropped by CTC right after punctuation or English contractions (`don'ttake` -> `don't take`)
+        joined = re.sub(r"([,!?;:])(?=[A-Za-z])", r"\1 ", joined)
+        joined = re.sub(r"\b([A-Za-z]+(?:n't|'re|'ve|'ll|'m|'d))(?=[a-z]{2,})", r"\1 ", joined, flags=re.IGNORECASE)
+        joined = re.sub(r"([.!?…]\s+)([a-z])", lambda m: m.group(1) + m.group(2).upper(), joined)
+
+        # Clean single-letter comic stutter (`W-What` -> `What`, `S-Senpai` -> `Senpai`) so `W-` never leaks into Chinese
+        joined = re.sub(
+            r"\b([A-Za-z])-([A-Za-z])([A-Za-z']+)",
+            lambda m: (m.group(2) + m.group(3)) if m.group(1).lower() == m.group(2).lower() else m.group(0),
+            joined,
+        )
+
+        en_words = [w for w in re.findall(r"[A-Za-z]{2,}", joined) if RE_EN_VOWEL_WORD.match(w)]
+        mean_conf = sum(confs) / max(1, len(confs))
+        return joined.strip(), mean_conf, len(en_words), latin_ratio
+
+    def _run_english_ocr_crop(self, crop) -> str:
+        txt, _, _, _ = self._run_english_ocr_crop_detail(crop)
+        return txt
 
     def extract_bubbles(self, image_bytes: bytes, source_lang: str = "auto") -> Tuple[List[dict], dict]:
         """
@@ -1040,46 +1190,117 @@ class MangaVisionEngine:
 
         t_ocr0 = time.perf_counter()
         sl = (source_lang or "auto").lower().strip()
+        n_crops = len(crops)
+        crop_langs = ["ja"] * n_crops
+
+        def _is_confident_en(res_tuple: Tuple[str, float, int, float]) -> bool:
+            txt_e, conf_e, wcnt_e, lrat_e = res_tuple
+            if not txt_e or lrat_e < 0.62:
+                return False
+            if wcnt_e >= 2 and conf_e >= 0.68:
+                return True
+            if wcnt_e >= 1 and conf_e >= 0.80:
+                return True
+            return False
+
         if sl == "en":
             ocr_texts = [self._run_english_ocr_crop(c) for c in crops]
+            crop_langs = ["en"] * n_crops
             is_english_page = True
-        else:
+        elif sl in ("ja", "ja_acg"):
             ocr_texts = self._run_batched_manga_ocr(crops)
             is_english_page = False
-            if sl == "auto" and ocr_texts:
-                non_ws = "".join(re.sub(r"\s+", "", t) for t in ocr_texts)
-                kana_n = len(RE_KANA.findall(non_ws))
-                latin_n = len(RE_LATIN.findall(non_ws))
-                if kana_n == 0 and latin_n >= 4 and (latin_n / max(1, len(non_ws))) >= 0.55 and self._get_rapid_ocr() is not None:
-                    en_texts = [self._run_english_ocr_crop(c) for c in crops]
-                    if any(en_texts):
-                        ocr_texts = [et if et else ot for et, ot in zip(en_texts, ocr_texts)]
+        else:
+            # Hybrid Per-Bubble Auto Detection:
+            # Probe up to 3 largest speech-bubble crops with RapidOCR first (~30 ms).
+            # Even if an English scanlation page still has untranslated Japanese SFX (`ドキッ`) on the artwork,
+            # English speech bubbles are recognized cleanly by RapidOCR while leftover SFX go to Manga-OCR!
+            is_english_page = False
+            en_cache: Dict[int, Tuple[str, float, int, float]] = {}
+            if self._get_rapid_ocr() is not None and n_crops > 0:
+                ranked_idxs = sorted(
+                    range(n_crops),
+                    key=lambda idx: (
+                        1 if enclosing_bubbles[idx] is not None else 0,
+                        _box_area(text_dets[idx][0]),
+                    ),
+                    reverse=True,
+                )
+                probe_idxs = ranked_idxs[: min(3, n_crops)]
+                en_hits = 0
+                for pidx in probe_idxs:
+                    en_cache[pidx] = self._run_english_ocr_crop_detail(crops[pidx])
+                    if _is_confident_en(en_cache[pidx]):
+                        en_hits += 1
+
+                if en_hits >= 1:
+                    for idx in range(n_crops):
+                        if idx not in en_cache:
+                            en_cache[idx] = self._run_english_ocr_crop_detail(crops[idx])
+                    all_en_indices = [idx for idx, val in en_cache.items() if _is_confident_en(val)]
+                    total_en_words = sum(en_cache[idx][2] for idx in all_en_indices)
+                    if len(all_en_indices) >= 2 or total_en_words >= 3 or (n_crops == 1 and len(all_en_indices) == 1):
                         is_english_page = True
+
+            if is_english_page:
+                ocr_texts = [""] * n_crops
+                leftover_ja_idxs: List[int] = []
+                for idx in range(n_crops):
+                    if _is_confident_en(en_cache[idx]):
+                        ocr_texts[idx] = en_cache[idx][0]
+                        crop_langs[idx] = "en"
+                    else:
+                        leftover_ja_idxs.append(idx)
+                if leftover_ja_idxs:
+                    ja_sub_crops = [crops[idx] for idx in leftover_ja_idxs]
+                    ja_sub_txts = self._run_batched_manga_ocr(ja_sub_crops)
+                    for idx, jtxt in zip(leftover_ja_idxs, ja_sub_txts):
+                        ocr_texts[idx] = jtxt
+                        crop_langs[idx] = "ja"
+            else:
+                ocr_texts = self._run_batched_manga_ocr(crops)
+                # Secondary check: single short ASCII-only bubble when RapidOCR wasn't triggered
+                non_ws = "".join(re.sub(r"\s+", "", t) for t in ocr_texts)
+                if non_ws and len(RE_KANA.findall(non_ws)) == 0 and len(RE_LATIN.findall(non_ws)) >= 4:
+                    if (len(RE_LATIN.findall(non_ws)) / max(1, len(non_ws))) >= 0.65 and self._get_rapid_ocr() is not None:
+                        en_txts = [self._run_english_ocr_crop(c) for c in crops]
+                        if any(en_txts):
+                            ocr_texts = [et if et else ot for et, ot in zip(en_txts, ocr_texts)]
+                            crop_langs = ["en" if et else "ja" for et in en_txts]
+                            is_english_page = True
 
         ocr_ms = round((time.perf_counter() - t_ocr0) * 1000.0, 1)
 
         valid_items: List[dict] = []
-        for (tbox, _), rbox, bbox, crop_im, txt in zip(text_dets, typeset_boxes, enclosing_bubbles, crops, ocr_texts):
+        for (tbox, _), rbox, bbox, crop_im, txt, c_lang in zip(
+            text_dets, typeset_boxes, enclosing_bubbles, crops, ocr_texts, crop_langs
+        ):
             cleaned = txt.strip()
             if not cleaned or RE_NOISE_ONLY.match(cleaned):
                 continue
             if len(cleaned) == 1 and not (RE_KANA.match(cleaned) or RE_CJK.match(cleaned)):
                 continue
-            if _is_margin_or_ocr_hallucination(tbox, cleaned, bbox is not None, is_english_page, w, h):
+            if _is_margin_or_ocr_hallucination(tbox, cleaned, bbox is not None, (c_lang == "en"), w, h):
                 continue
             tw_raw = max(1.0, tbox[2] - tbox[0])
             th_raw = max(1.0, tbox[3] - tbox[1])
             rbw = max(1.0, rbox[2] - rbox[0])
             rbh = max(1.0, rbox[3] - rbox[1])
-            if is_english_page:
-                is_vert = False
+            if c_lang == "en":
+                # Smart bubble-geometry layout for English-translated manga vs Webtoons/Western comics:
+                # Tall vertical manga oval bubbles (`ubh / ubw >= 1.34`) restore authentic vertical Chinese typesetting,
+                # while wide Webtoon/Western bubbles & horizontal narration bars (`ubh / ubw < 1.34`) use crisp horizontal Chinese!
+                if bbox is not None:
+                    ubw = max(1.0, bbox[2] - bbox[0])
+                    ubh = max(1.0, bbox[3] - bbox[1])
+                    is_vert = bool((ubh / ubw) >= 1.34 and ubw < w * 0.42)
+                else:
+                    is_vert = bool((th_raw / tw_raw) >= 1.55)
             elif (th_raw / tw_raw) >= 1.08 or (rbh / rbw) >= 1.22:
                 is_vert = True
             elif th_raw < 42.0 and (tw_raw / th_raw) >= 1.85:
                 is_vert = False
             else:
-                # Wide/square Japanese box (e.g. 5-7 vertical columns in a rectangular narration box vs horizontal bar):
-                # compare column-gutter variance vs row-gutter variance inside the inner 70% core!
                 import numpy as np
 
                 g_arr = np.asarray(crop_im.convert("L"), dtype=np.float32)
@@ -1102,11 +1323,14 @@ class MangaVisionEngine:
                         round(rbox[3] * 100.0 / h, 2),
                     ],
                     "vertical": is_vert,
+                    "lang": c_lang,
                     "src_text": cleaned,
                 }
             )
 
-        ordered = sort_manga_reading_order(valid_items, img_h=h, rtl=(not is_english_page))
+        # Tall Webtoon strips (`h > w * 1.85`) and pure Western layouts read LTR; standard Japanese-aspect manga pages read RTL
+        use_rtl = (not is_english_page) or (h <= w * 1.80 and any(it["vertical"] for it in valid_items))
+        ordered = sort_manga_reading_order(valid_items, img_h=h, rtl=use_rtl)
         for i, it in enumerate(ordered):
             it.pop("_box", None)
             it["id"] = str(i)
@@ -1197,7 +1421,17 @@ class MangaVisionEngine:
                     page_ref_side=min(img.size[0], img.size[1]),
                 )
             else:
-                _typeset_horizontal_chinese(draw, clean_tr, rbox, fg_rgb, stroke_rgb, in_bubble=in_bub)
+                _typeset_horizontal_chinese(
+                    draw,
+                    clean_tr,
+                    rbox,
+                    fg_rgb,
+                    stroke_rgb,
+                    in_bubble=in_bub,
+                    bubble_box=b.get("bubble_box_px"),
+                    orig_tbox=b.get("text_box_px"),
+                    page_ref_side=min(img.size[0], img.size[1]),
+                )
 
         fmt = (output_format or "webp").lower().strip()
         out_buf = io.BytesIO()

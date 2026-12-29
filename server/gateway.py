@@ -1007,7 +1007,7 @@ def make_handler(
                     img_qual = 86
 
                 img_sha = hashlib.sha256(img_bytes).hexdigest()
-                cache_tag = f"v12_pro_scanlation_{out_fmt}" if render_image else "v12_pro_boxes"
+                cache_tag = f"v12_bilingual_scanlation_{out_fmt}" if render_image else "v12_bilingual_boxes"
                 img_cache_key = f"__manga_img_{cache_tag}__:{img_sha}"
                 cached_img = cache.get(img_cache_key, f"{target_lang}:{src_lang}", custom_gloss)
                 if cached_img is not None:
@@ -1037,7 +1037,9 @@ def make_handler(
                     return
 
                 eff_page_lang = "ja" if v_meta.get("lang") == "ja" else "en"
-                eff_route = "ja_acg" if eff_page_lang == "ja" else "en_academic_web"
+                # Use `"auto"` per-segment routing when a page mixes English speech bubbles + Japanese SFX (`ドキッ`)!
+                bubble_langs = {b.get("lang", eff_page_lang) for b in bubbles}
+                eff_route = "auto" if len(bubble_langs) > 1 else ("ja_acg" if eff_page_lang == "ja" else "en_academic_web")
                 try:
                     if eff_page_lang == "ja" and len(bubbles) <= 18:
                         # Sequential reading-order dialogue chaining + split-sentence double-bubble joint translation!

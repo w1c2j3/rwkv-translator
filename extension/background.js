@@ -248,12 +248,13 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         const headers = { "Content-Type": "application/json" };
         if (cfg.apiKey) headers["Authorization"] = `Bearer ${cfg.apiKey}`;
         const userGlossary = parseGlossaryText(cfg.customGlossaryText);
+        const routePref = msg.sourceLang || (cfg.route === "en_academic_web" ? "en" : cfg.route === "ja_acg" ? "ja" : "auto");
         const resp = await fetch(`${cfg.gatewayUrl.replace(/\/$/, "")}/v1/translate/manga_image`, {
           method: "POST",
           headers,
           body: JSON.stringify({
             image_base64: msg.imageBase64,
-            source_lang: msg.sourceLang || "auto",
+            source_lang: routePref,
             target_lang: cfg.targetLang === "en" ? "en" : "zh",
             output_format: cfg.mangaOutputFormat || "webp",
             domain_hint: msg.domainHint || "",

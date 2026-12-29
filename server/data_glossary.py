@@ -67,6 +67,19 @@ DEFAULT_ACADEMIC_GLOSSARY: List[Tuple[str, str]] = [
     ("off-chip", "片外"),
     ("on-chip", "片上"),
     ("latency", "延迟"),
+    ("topping up", "充值氪金"),
+    ("gacha games", "抽卡手游"),
+    ("gacha game", "抽卡手游"),
+    ("stop lying", "别嘴硬了"),
+    ("onii-chan", "哥哥"),
+    ("oniichan", "哥哥"),
+    ("onee-chan", "姐姐"),
+    ("oneechan", "姐姐"),
+    ("top up", "氪金充值"),
+    ("gacha", "抽卡手游"),
+    ("senpai", "前辈"),
+    ("kouhai", "后辈"),
+    ("sensei", "老师"),
 ]
 
 # High-precision Japanese manga, doujinshi & colloquial slang glossary (longest-first)
