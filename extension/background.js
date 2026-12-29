@@ -1,5 +1,5 @@
-// Background Service Worker: proxies translation & feedback requests, parses custom user glossary,
-// and injects content scripts on demand into pre-existing tabs when Alt+A is pressed.
+// Background Service Worker v1.1: proxies webpage text batches, manga image OCR+translation,
+// anti-hotlink cross-origin image fetching (Referer session rule), and on-demand tab injection.
 
 const DEFAULT_SETTINGS = {
   gatewayUrl: "http://127.0.0.1:18080",
@@ -8,6 +8,7 @@ const DEFAULT_SETTINGS = {
   targetLang: "auto",
   displayMode: "bilingual",
   selectionIcon: true,
+  mangaHoverBtn: true,
   autoDomains: [],
   customGlossaryText: ""
 };
@@ -59,6 +60,51 @@ function sendToTabWithAutoInject(tabId, payload, done) {
   });
 }
 
+let nextRefRuleId = 4000;
+async function fetchCrossOriginImageAsDataUrl(imgUrl, pageReferrer) {
+  let ruleId = null;
+  try {
+    const u = new URL(imgUrl);
+    if (pageReferrer && chrome.declarativeNetRequest && chrome.declarativeNetRequest.updateSessionRules) {
+      ruleId = nextRefRuleId++;
+      if (nextRefRuleId > 4900) nextRefRuleId = 4000;
+      await chrome.declarativeNetRequest.updateSessionRules({
+        removeRuleIds: [ruleId],
+        addRules: [
+          {
+            id: ruleId,
+            priority: 1,
+            action: {
+              type: "modifyHeaders",
+              requestHeaders: [{ header: "referer", operation: "set", value: pageReferrer }]
+            },
+            condition: {
+              urlFilter: `||${u.hostname}/`,
+              resourceTypes: ["xmlhttprequest", "other", "image"]
+            }
+          }
+        ]
+      });
+    }
+    const resp = await fetch(imgUrl, { credentials: "include" });
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const blob = await resp.blob();
+    const buf = await blob.arrayBuffer();
+    const bytes = new Uint8Array(buf);
+    let binary = "";
+    const chunk = 0x8000;
+    for (let i = 0; i < bytes.length; i += chunk) {
+      binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+    }
+    const mime = blob.type || "image/jpeg";
+    return `data:${mime};base64,${btoa(binary)}`;
+  } finally {
+    if (ruleId !== null && chrome.declarativeNetRequest && chrome.declarativeNetRequest.updateSessionRules) {
+      chrome.declarativeNetRequest.updateSessionRules({ removeRuleIds: [ruleId] }).catch(() => {});
+    }
+  }
+}
+
 chrome.runtime.onInstalled.addListener(() => {
   chrome.contextMenus.removeAll(() => {
     chrome.contextMenus.create({
@@ -66,23 +112,32 @@ chrome.runtime.onInstalled.addListener(() => {
       title: "RWKV 双语翻译当前页面 / 划词 (Alt+A)",
       contexts: ["page", "selection"]
     });
+    chrome.contextMenus.create({
+      id: "rwkv-translate-image",
+      title: "RWKV 漫译：识别并嵌字翻译漫画图片 / 开关整话漫译 (Alt+M)",
+      contexts: ["image", "page"]
+    });
   });
 });
 
 chrome.contextMenus.onClicked.addListener((info, tab) => {
-  if (info.menuItemId === "rwkv-toggle-page" && tab && tab.id) {
+  if (!tab || !tab.id) return;
+  if (info.menuItemId === "rwkv-toggle-page") {
     sendToTabWithAutoInject(tab.id, { type: "RWKV_SMART_ALT_A" });
+  } else if (info.menuItemId === "rwkv-translate-image") {
+    sendToTabWithAutoInject(tab.id, { type: "RWKV_TRANSLATE_SINGLE_IMAGE", srcUrl: info.srcUrl || "" });
   }
 });
 
 chrome.commands.onCommand.addListener((command) => {
-  if (command === "toggle-page") {
-    chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
-      if (tabs[0] && tabs[0].id) {
-        sendToTabWithAutoInject(tabs[0].id, { type: "RWKV_SMART_ALT_A" });
-      }
-    });
-  }
+  chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
+    if (!tabs[0] || !tabs[0].id) return;
+    if (command === "toggle-page") {
+      sendToTabWithAutoInject(tabs[0].id, { type: "RWKV_SMART_ALT_A" });
+    } else if (command === "toggle-manga") {
+      sendToTabWithAutoInject(tabs[0].id, { type: "RWKV_TOGGLE_MANGA_PAGE" });
+    }
+  });
 });
 
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
@@ -94,6 +149,62 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         sendResponse({ ok: false });
       }
     });
+    return true;
+  }
+
+  if (msg.type === "RWKV_TRIGGER_MANGA_ACTIVE_TAB") {
+    chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
+      if (tabs[0] && tabs[0].id) {
+        sendToTabWithAutoInject(tabs[0].id, { type: "RWKV_TOGGLE_MANGA_PAGE" }, (res) => sendResponse(res));
+      } else {
+        sendResponse({ ok: false });
+      }
+    });
+    return true;
+  }
+
+  if (msg.type === "RWKV_FETCH_IMAGE_BASE64") {
+    (async () => {
+      try {
+        const dataUrl = await fetchCrossOriginImageAsDataUrl(msg.url, msg.referrer || "");
+        sendResponse({ ok: true, dataUrl });
+      } catch (err) {
+        sendResponse({ ok: false, error: String(err) });
+      }
+    })();
+    return true;
+  }
+
+  if (msg.type === "RWKV_TRANSLATE_MANGA_IMAGE") {
+    (async () => {
+      try {
+        const cfg = await getSettings();
+        const headers = { "Content-Type": "application/json" };
+        if (cfg.apiKey) headers["Authorization"] = `Bearer ${cfg.apiKey}`;
+        const userGlossary = parseGlossaryText(cfg.customGlossaryText);
+        const resp = await fetch(`${cfg.gatewayUrl.replace(/\/$/, "")}/v1/translate/manga_image`, {
+          method: "POST",
+          headers,
+          body: JSON.stringify({
+            image_base64: msg.imageBase64,
+            source_lang: msg.sourceLang || "auto",
+            target_lang: cfg.targetLang === "en" ? "en" : "zh",
+            domain_hint: msg.domainHint || "",
+            prev_context: msg.prevContext || [],
+            glossary: userGlossary
+          })
+        });
+        if (!resp.ok) {
+          const errTxt = await resp.text();
+          sendResponse({ ok: false, error: `HTTP ${resp.status}: ${errTxt}` });
+          return;
+        }
+        const data = await resp.json();
+        sendResponse({ ok: true, data });
+      } catch (err) {
+        sendResponse({ ok: false, error: String(err) });
+      }
+    })();
     return true;
   }
 

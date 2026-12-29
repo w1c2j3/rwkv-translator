@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-RWKV-7 1.5B (W8A16) High-Concurrency Universal Translation Gateway v1.0 (Zero-Dependency Python 3.10+).
+RWKV-7 1.5B (W8A16) High-Concurrency Universal Webpage & Manga Translation Gateway v1.1.
 
 Capabilities:
   1. Smart Bidirectional Route Detection (`EN <-> ZH` & `JA -> ZH`):
@@ -39,8 +39,9 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 from data_glossary import DEFAULT_ACADEMIC_GLOSSARY
+from manga_ocr_engine import MangaVisionEngine, decode_data_url_or_base64
 
-GATEWAY_VERSION = "1.0.0"
+GATEWAY_VERSION = "1.1.0"
 
 RE_KANA = re.compile(r"[\u3040-\u309f\u30a0-\u30ff]")
 RE_KATAKANA_ONLY = re.compile(r"^[\u30a0-\u30ff・ー]+$")
@@ -521,6 +522,15 @@ class PersistentTranslationCache:
                 "sqlite_entries": db_count,
             }
 
+    def close(self) -> None:
+        with self._lock:
+            if self._conn is not None:
+                try:
+                    self._conn.close()
+                except Exception:
+                    pass
+                self._conn = None
+
 
 class BackendClient:
     """Persistent HTTP/1.1 Keep-Alive client to rwkv_lighting_cuda (:18060)."""
@@ -768,7 +778,13 @@ def _extract_openai_translation_input(messages: List[dict]) -> Tuple[str, str]:
     return cleaned or user_txt.strip(), target_lang
 
 
-def make_handler(client: BackendClient, cache: PersistentTranslationCache, feedback_path: Path, api_key: str):
+def make_handler(
+    client: BackendClient,
+    cache: PersistentTranslationCache,
+    manga_engine: MangaVisionEngine,
+    feedback_path: Path,
+    api_key: str,
+):
     class GatewayHandler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
 
@@ -912,6 +928,115 @@ def make_handler(client: BackendClient, cache: PersistentTranslationCache, feedb
                 self._reply_json({"translations": out_items, "elapsed_ms": dt_ms})
                 return
 
+            # In-Browser Manga / Comic Image & Canvas Translation (`POST /v1/translate/manga_image`)
+            if clean_path == "/v1/translate/manga_image":
+                img_b64 = str(body.get("image_base64", "")).strip()
+                if not img_b64:
+                    self._reply_json({"error": "image_base64 required"}, status=400)
+                    return
+                t_all0 = time.perf_counter()
+                try:
+                    img_bytes = decode_data_url_or_base64(img_b64)
+                except Exception as e:
+                    self._reply_json({"error": f"invalid base64 image: {e}"}, status=400)
+                    return
+
+                src_lang = str(body.get("source_lang", "auto")).strip() or "auto"
+                target_lang = str(body.get("target_lang", "zh")).strip() or "zh"
+                if target_lang == "auto":
+                    target_lang = "zh"
+                domain_hint = str(body.get("domain_hint", ""))
+                custom_gloss = body.get("glossary") or (body.get("page_context") or {}).get("glossary") or None
+                prev_ctx = body.get("prev_context") or []
+
+                render_image = bool(body.get("render_image", True))
+                img_sha = hashlib.sha256(img_bytes).hexdigest()
+                cache_tag = "v11_inpaint" if render_image else "v11_boxes"
+                img_cache_key = f"__manga_img_{cache_tag}__:{img_sha}"
+                cached_img = cache.get(img_cache_key, f"{target_lang}:{src_lang}", custom_gloss)
+                if cached_img is not None:
+                    try:
+                        cached_payload = json.loads(cached_img[0])
+                        cached_payload["cached"] = True
+                        cached_payload["elapsed_ms"] = round((time.perf_counter() - t_all0) * 1000.0, 1)
+                        self._reply_json(cached_payload)
+                        return
+                    except Exception:
+                        pass
+
+                try:
+                    bubbles, v_meta = manga_engine.extract_bubbles(img_bytes, source_lang=src_lang)
+                except Exception as e:
+                    self._reply_json({"error": f"manga vision OCR error: {e}"}, status=500)
+                    return
+
+                if not bubbles:
+                    empty_res = {
+                        "bubbles": [],
+                        "meta": v_meta,
+                        "cached": False,
+                        "elapsed_ms": round((time.perf_counter() - t_all0) * 1000.0, 1),
+                    }
+                    self._reply_json(empty_res)
+                    return
+
+                eff_page_lang = "ja" if v_meta.get("lang") == "ja" else "en"
+                eff_route = "ja_acg" if eff_page_lang == "ja" else "en_academic_web"
+                segs = [
+                    {
+                        "id": b["id"],
+                        "text": b["src_text"],
+                        "prev_context": prev_ctx if idx == 0 else None,
+                    }
+                    for idx, b in enumerate(bubbles)
+                ]
+                try:
+                    t_items, mt_ms = translate_segments_core(
+                        client=client,
+                        cache=cache,
+                        segments=segs,
+                        req_route=eff_route,
+                        target_lang=target_lang,
+                        domain_hint=domain_hint,
+                        page_lang=eff_page_lang,
+                        custom_gloss=custom_gloss,
+                    )
+                except Exception as e:
+                    self._reply_json({"error": f"backend inference error: {e}"}, status=502)
+                    return
+
+                for b, tr in zip(bubbles, t_items):
+                    b["translation"] = tr["translation"]
+                    b["route"] = tr["route"]
+
+                translated_data_url = ""
+                if render_image:
+                    try:
+                        translated_data_url, render_ms = manga_engine.inpaint_and_typeset_manga(img_bytes, bubbles)
+                        v_meta["render_ms"] = render_ms
+                    except Exception as e:
+                        v_meta["render_error"] = str(e)
+
+                v_meta["mt_ms"] = mt_ms
+                to_cache_obj = {"bubbles": bubbles, "meta": v_meta}
+                if translated_data_url:
+                    to_cache_obj["translated_image_data_url"] = translated_data_url
+
+                final_payload = dict(to_cache_obj)
+                final_payload["cached"] = False
+                final_payload["elapsed_ms"] = round((time.perf_counter() - t_all0) * 1000.0, 1)
+
+                cache.put(
+                    src_text=img_cache_key,
+                    tgt_label=f"{target_lang}:{src_lang}",
+                    route=eff_page_lang,
+                    translation=json.dumps(to_cache_obj, ensure_ascii=False),
+                    placeholders_ok=True,
+                    custom_glossary=custom_gloss,
+                )
+                self._reply_json(final_payload)
+                return
+
             # DeepL (`/v2/translate`) & DeepLX (`/translate`) compatibility for Zotero PDF Translate, Pot, Bob, etc.
             if clean_path in {"/v2/translate", "/translate"}:
                 raw_texts = body.get("text", "")
@@ -1023,13 +1148,16 @@ def main() -> None:
     ap.add_argument("--en-adapter-path", type=Path, default=None)
     ap.add_argument("--ja-adapter-id", default="", help="Optional PEFT adapter ID")
     ap.add_argument("--ja-adapter-path", type=Path, default=None)
-    ap.add_argument("--feedback", type=Path, default=Path("data/feedback.jsonl"))
-    ap.add_argument("--cache-db", default="data/translation_cache.db", help="SQLite cache path (empty string to disable)")
+    default_root = Path(__file__).resolve().parent.parent
+    ap.add_argument("--feedback", type=Path, default=default_root / "data/feedback.jsonl")
+    ap.add_argument("--cache-db", default=str(default_root / "data/translation_cache.db"), help="SQLite cache path (empty string to disable)")
+    ap.add_argument("--manga-model-dir", type=Path, default=default_root / "models/manga_vision")
     ap.add_argument("--api-key", default="")
     args = ap.parse_args()
 
     cache_path = Path(args.cache_db) if args.cache_db else None
     cache = PersistentTranslationCache(cache_path)
+    manga_engine = MangaVisionEngine(args.manga_model_dir)
 
     client = BackendClient(args.backend, args.en_adapter_id, args.ja_adapter_id)
     if args.en_adapter_path and args.en_adapter_path.exists():
@@ -1037,10 +1165,10 @@ def main() -> None:
     if args.ja_adapter_path and args.ja_adapter_path.exists():
         print("Registering JA adapter:", client.register_adapter(args.ja_adapter_id, args.ja_adapter_path), flush=True)
 
-    srv = ThreadingHTTPServer((args.host, args.port), make_handler(client, cache, args.feedback, args.api_key))
+    srv = ThreadingHTTPServer((args.host, args.port), make_handler(client, cache, manga_engine, args.feedback, args.api_key))
     print(
         f"RWKV-7 Translation Gateway v{GATEWAY_VERSION} listening on http://{args.host}:{args.port} -> {args.backend} "
-        f"(Endpoints: /v1/translate/batch, /v2/translate, /translate, /v1/chat/completions)",
+        f"(Endpoints: /v1/translate/batch, /v1/translate/manga_image, /v2/translate, /translate, /v1/chat/completions)",
         flush=True,
     )
     srv.serve_forever()

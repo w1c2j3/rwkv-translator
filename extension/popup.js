@@ -15,12 +15,12 @@ async function checkGatewayHealth(url) {
       const info = await resp.json();
       dot.className = "dot ok";
       const entries = info && info.cache ? info.cache.sqlite_entries : null;
-      txt.textContent = entries !== null ? `网关在线 · 持久缓存 ${entries} 条` : `本地网关在线 (${base})`;
+      txt.textContent = entries !== null ? `网关在线 v${info.version || "1.1"} · 缓存 ${entries} 条` : `本地网关在线 (${base})`;
       return;
     }
   } catch (_e) {}
   dot.className = "dot err";
-  txt.textContent = "网关未启动 (双击 启动RWKV本地翻译后端.cmd)";
+  txt.textContent = "网关未启动 (运行 service_win.ps1 start)";
 }
 
 chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
@@ -44,6 +44,7 @@ chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
       targetLang: "auto",
       displayMode: "bilingual",
       selectionIcon: true,
+      mangaHoverBtn: true,
       autoDomains: [],
       customGlossaryText: ""
     },
@@ -54,6 +55,7 @@ chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
       document.getElementById("targetLangSelect").value = cfg.targetLang || "auto";
       document.getElementById("displayModeSelect").value = cfg.displayMode || "bilingual";
       document.getElementById("selIconCheck").checked = cfg.selectionIcon !== false;
+      document.getElementById("mangaHoverCheck").checked = cfg.mangaHoverBtn !== false;
       document.getElementById("customGlossary").value = cfg.customGlossaryText || "";
       autoDomainsList = Array.isArray(cfg.autoDomains) ? cfg.autoDomains : [];
       if (currentHostname) {
@@ -68,6 +70,7 @@ function saveConfig() {
   const gatewayUrl = document.getElementById("gatewayUrl").value.trim() || "http://127.0.0.1:18080";
   const displayMode = document.getElementById("displayModeSelect").value;
   const selectionIcon = document.getElementById("selIconCheck").checked;
+  const mangaHoverBtn = document.getElementById("mangaHoverCheck").checked;
   if (currentHostname) {
     const wantAuto = document.getElementById("autoDomainCheck").checked;
     const set = new Set(autoDomainsList);
@@ -82,6 +85,7 @@ function saveConfig() {
     targetLang: document.getElementById("targetLangSelect").value,
     displayMode,
     selectionIcon,
+    mangaHoverBtn,
     autoDomains: autoDomainsList,
     customGlossaryText: document.getElementById("customGlossary").value
   });
@@ -89,7 +93,7 @@ function saveConfig() {
 
   chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
     if (tabs[0] && tabs[0].id) {
-      chrome.tabs.sendMessage(tabs[0].id, { type: "RWKV_UPDATE_PREFS", displayMode, selectionIcon }, () => {
+      chrome.tabs.sendMessage(tabs[0].id, { type: "RWKV_UPDATE_PREFS", displayMode, selectionIcon, mangaHoverBtn }, () => {
         void chrome.runtime.lastError;
       });
     }
@@ -104,6 +108,7 @@ for (const id of [
   "displayModeSelect",
   "autoDomainCheck",
   "selIconCheck",
+  "mangaHoverCheck",
   "customGlossary"
 ]) {
   document.getElementById(id).addEventListener("change", saveConfig);
@@ -112,4 +117,9 @@ for (const id of [
 document.getElementById("toggleBtn").addEventListener("click", () => {
   saveConfig();
   chrome.runtime.sendMessage({ type: "RWKV_TRIGGER_TOGGLE_ACTIVE_TAB" }, () => window.close());
+});
+
+document.getElementById("mangaToggleBtn").addEventListener("click", () => {
+  saveConfig();
+  chrome.runtime.sendMessage({ type: "RWKV_TRIGGER_MANGA_ACTIVE_TAB" }, () => window.close());
 });

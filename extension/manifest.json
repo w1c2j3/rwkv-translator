@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "RWKV-7 Parallel Translator (EN↔ZH & JA→ZH)",
-  "version": "1.0.0",
-  "description": "Open-source private RWKV-7 1.5B (W8A16) bidirectional translator with LaTeX/code/DOM fidelity, custom glossary & ACG support.",
+  "name": "RWKV-7 Parallel Translator (Web & Manga)",
+  "version": "1.1.0",
+  "description": "Open-source private RWKV-7 1.5B (W8A16) bidirectional webpage & raw manga/comic speech-bubble translator with LaTeX/DOM & ACG support.",
   "icons": {
     "16": "icons/icon16.png",
     "32": "icons/icon32.png",
@@ -14,7 +14,8 @@
     "activeTab",
     "contextMenus",
     "scripting",
-    "tabs"
+    "tabs",
+    "declarativeNetRequestWithHostAccess"
   ],
   "host_permissions": [
     "<all_urls>",
@@ -26,7 +27,7 @@
   },
   "action": {
     "default_popup": "popup.html",
-    "default_title": "RWKV-7 Parallel Translator (Alt+A 整页双语 / 划词秒翻)",
+    "default_title": "RWKV-7 Parallel Translator (Alt+A 网页双语 / Alt+M 漫画嵌字)",
     "default_icon": {
       "16": "icons/icon16.png",
       "32": "icons/icon32.png",
@@ -39,7 +40,14 @@
         "default": "Alt+A",
         "windows": "Alt+A"
       },
-      "description": "Alt+A 快捷键：有选中文本时划词翻译，无选中时开关当前页双语对照"
+      "description": "Alt+A 快捷键：有选中文本时划词翻译，无选中时开关当前页翻译"
+    },
+    "toggle-manga": {
+      "suggested_key": {
+        "default": "Alt+M",
+        "windows": "Alt+M"
+      },
+      "description": "Alt+M 快捷键：开启 / 关闭当前页生肉漫画图片自动嵌字"
     }
   },
   "content_scripts": [

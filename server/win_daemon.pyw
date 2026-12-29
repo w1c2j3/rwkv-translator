@@ -104,6 +104,16 @@ def main() -> None:
     cuda_proc: subprocess.Popen | None = None
     gw_proc: subprocess.Popen | None = None
 
+    def server_code_mtime() -> float:
+        mt = 0.0
+        for fn in ("gateway.py", "manga_ocr_engine.py", "data_glossary.py"):
+            p = ROOT / "server" / fn
+            if p.exists():
+                mt = max(mt, p.stat().st_mtime)
+        return mt
+
+    last_gw_mtime = server_code_mtime()
+
     try:
         while not STOP_FLAG.exists():
             if cuda_proc is None or cuda_proc.poll() is not None:
@@ -116,7 +126,21 @@ def main() -> None:
                 )
                 time.sleep(2.0)
 
+            cur_mtime = server_code_mtime()
+            if gw_proc is not None and gw_proc.poll() is None and cur_mtime > last_gw_mtime:
+                try:
+                    gw_proc.terminate()
+                    gw_proc.wait(timeout=3)
+                except Exception:
+                    try:
+                        gw_proc.kill()
+                    except Exception:
+                        pass
+                gw_proc = None
+                last_gw_mtime = cur_mtime
+
             if gw_proc is None or gw_proc.poll() is not None:
+                last_gw_mtime = cur_mtime
                 gw_proc = subprocess.Popen(
                     gw_cmd,
                     cwd=str(ROOT),

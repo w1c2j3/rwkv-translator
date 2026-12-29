@@ -140,3 +140,73 @@
   background: linear-gradient(135deg, #4338ca, #6366f1);
   transform: scale(1.06);
 }
+
+/* v1.1 In-Browser Manga / Comic Bubble Overlay & Floating Action Pill */
+.rwkv-manga-hover-pill {
+  position: fixed;
+  z-index: 2147483646;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(244, 114, 182, 0.55);
+  background: rgba(15, 23, 42, 0.86);
+  color: #fdf2f8;
+  font-family: system-ui, -apple-system, sans-serif;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+  backdrop-filter: blur(4px);
+  user-select: none;
+  transition: transform 0.12s ease, background 0.12s ease;
+}
+
+.rwkv-manga-hover-pill:hover {
+  background: linear-gradient(135deg, #831843, #db2777);
+  transform: scale(1.04);
+}
+
+.rwkv-manga-layer {
+  position: absolute;
+  pointer-events: none;
+  z-index: 20;
+  overflow: hidden;
+}
+
+.rwkv-manga-layer.rwkv-manga-raw-peek {
+  display: none !important;
+}
+
+.rwkv-manga-bubble {
+  position: absolute;
+  box-sizing: border-box;
+  background: rgba(255, 255, 255, 0.96);
+  color: #0f172a !important;
+  border-radius: 8px;
+  box-shadow: 0 0 6px 3px rgba(255, 255, 255, 0.92);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 2px 3px;
+  font-family: "Microsoft YaHei UI", "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", sans-serif;
+  font-weight: 600;
+  line-height: 1.24;
+  letter-spacing: 0.01em;
+  word-break: break-word;
+  overflow: hidden;
+  pointer-events: auto;
+  cursor: default;
+  transition: opacity 0.16s ease;
+}
+
+.rwkv-manga-bubble.rwkv-manga-vertical {
+  writing-mode: vertical-rl;
+  text-orientation: upright;
+  line-height: 1.18;
+  letter-spacing: 0.02em;
+}
+
+/* Hovering a translated bubble lets the reader peek right through to the original artwork/text */
+.rwkv-manga-bubble:hover {
+  opacity: 0.08;
+}

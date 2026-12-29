@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <style>
     body {
-      width: 325px;
+      width: 332px;
       margin: 0;
       padding: 14px;
       font-family: system-ui, -apple-system, sans-serif;
@@ -64,12 +64,17 @@
     }
     textarea {
       resize: vertical;
-      min-height: 58px;
+      min-height: 56px;
       font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
       font-size: 11.5px;
     }
-    button.primary {
+    .btn-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 7px;
       margin-top: 4px;
+    }
+    button.primary {
       width: 100%;
       padding: 8.5px;
       border: none;
@@ -78,14 +83,26 @@
       color: #fff;
       font-weight: 600;
       cursor: pointer;
-      font-size: 13px;
+      font-size: 12.8px;
     }
     button.primary:hover { background: #4338ca; }
+    button.manga-btn {
+      width: 100%;
+      padding: 8px;
+      border: 1px solid rgba(236, 72, 153, 0.45);
+      border-radius: 6px;
+      background: linear-gradient(135deg, #701a75, #be185d);
+      color: #fdf2f8;
+      font-weight: 600;
+      cursor: pointer;
+      font-size: 12.8px;
+    }
+    button.manga-btn:hover { filter: brightness(1.1); }
     .check-row {
       display: flex;
       align-items: center;
       gap: 7px;
-      margin-top: 8px;
+      margin-top: 7px;
       font-size: 12px;
       color: #cbd5e1;
       cursor: pointer;
@@ -106,16 +123,19 @@
     summary:hover { color: #e2e8f0; }
     .hint {
       margin-top: 9px;
-      font-size: 11.5px;
+      font-size: 11.3px;
       color: #64748b;
       line-height: 1.45;
     }
   </style>
 </head>
 <body>
-  <h3>RWKV-7 1.5B 翻译器 <span class="badge">W8A16</span></h3>
+  <h3>RWKV-7 1.5B 翻译器 <span class="badge">v1.1 Web+Manga</span></h3>
   <div class="status-row"><span id="statusDot" class="dot"></span><span id="statusText">检测本地网关...</span></div>
-  <button id="toggleBtn" class="primary">开启 / 关闭 当前页翻译 (Alt+A)</button>
+  <div class="btn-grid">
+    <button id="toggleBtn" class="primary">开启 / 关闭 网页文字翻译 (Alt+A)</button>
+    <button id="mangaToggleBtn" class="manga-btn">开启 / 关闭 生肉漫画图片嵌字 (Alt+M)</button>
+  </div>
 
   <label>翻译方向 / 目标语言</label>
   <select id="targetLangSelect">
@@ -124,7 +144,7 @@
     <option value="en">强制译为英文 (中 → 英)</option>
   </select>
 
-  <label>排版显示模式</label>
+  <label>网页文字显示模式</label>
   <select id="displayModeSelect">
     <option value="bilingual">双语对照 (保留原文 + 下方译文)</option>
     <option value="replace">沉浸仅看译文 (隐藏原文，悬停译文看原文)</option>
@@ -137,6 +157,10 @@
   <label class="check-row">
     <input type="checkbox" id="selIconCheck" checked />
     <span>鼠标划词后显示快捷「译」小图标</span>
+  </label>
+  <label class="check-row">
+    <input type="checkbox" id="mangaHoverCheck" checked />
+    <span>漫画大图右上角显示「漫译」单张按钮</span>
   </label>
 
   <details>
@@ -151,7 +175,7 @@
       <option value="ja_acg">强制日语二次元 (JA → ZH)</option>
     </select>
 
-    <label>翻译网关地址 (同时兼容 DeepL / OpenAI 接口)</label>
+    <label>翻译网关地址 (兼容 DeepL / OpenAI 接口)</label>
     <input id="gatewayUrl" type="text" placeholder="http://127.0.0.1:18080" />
 
     <label>API Key (可选)</label>
@@ -159,7 +183,7 @@
   </details>
 
   <div class="hint">
-    统一快捷键 <b>Alt + A</b>：未选中文字时一键开关整页翻译；选中文字按 <b>Alt + A</b>（或点划词浮标）即时秒翻；悬停译文点「修译」立即写入持久缓存。
+    <b>Alt+A</b>：整页文字双语 / 选中划词秒翻；<b>Alt+M</b>（或点大图右上角「漫译」/右键图片）：自动识别漫画/本子气泡并原位白底嵌字（悬停气泡可透视原图）。
   </div>
   <script src="popup.js"></script>
 </body>

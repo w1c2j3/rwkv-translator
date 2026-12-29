@@ -552,6 +552,11 @@
       handleSmartAltA();
       return;
     }
+    if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.key.toLowerCase() === "m") {
+      e.preventDefault();
+      toggleMangaPageTranslation();
+      return;
+    }
     if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.key.toLowerCase() === "t") {
       const sel = window.getSelection();
       const txt = (sel ? sel.toString() : "").trim();
@@ -563,6 +568,659 @@
       translateSelection(sel, txt);
     }
   });
+
+  // ============================================================================
+  // v1.1 In-Browser Manga / Comic Image & <canvas> Speech-Bubble Overlay Engine
+  // ============================================================================
+  let mangaPageActive = false;
+  let mangaHoverEnabled = true;
+  let mangaObserver = null;
+  let mangaMutationObs = null;
+  let activeMangaJobs = 0;
+  const MAX_CONCURRENT_MANGA = 2;
+  const mangaQueue = [];
+  const mangaStates = new WeakMap(); // el -> { status, layerEl, resizeObs, rawPeek }
+  const mangaLayersSet = new Set();
+
+  // Compact RFC1321 MD5 for JMComic (>=220980) horizontal slice count calculation when <canvas> is CORS-tainted
+  function md5Hex(str) {
+    function cmn(q, a, b, x, s, t) {
+      a = (((a + q) | 0) + ((x + t) | 0)) | 0;
+      return (((a << s) | (a >>> (32 - s))) + b) | 0;
+    }
+    function ff(a, b, c, d, x, s, t) { return cmn((b & c) | (~b & d), a, b, x, s, t); }
+    function gg(a, b, c, d, x, s, t) { return cmn((b & d) | (c & ~d), a, b, x, s, t); }
+    function hh(a, b, c, d, x, s, t) { return cmn(b ^ c ^ d, a, b, x, s, t); }
+    function ii(a, b, c, d, x, s, t) { return cmn(c ^ (b | ~d), a, b, x, s, t); }
+    const utf8 = unescape(encodeURIComponent(str));
+    const n = utf8.length;
+    const words = new Int32Array((((n + 8) >> 6) + 1) << 4);
+    for (let i = 0; i < n; i++) words[i >> 2] |= utf8.charCodeAt(i) << ((i & 3) << 3);
+    words[n >> 2] |= 0x80 << ((n & 3) << 3);
+    words[words.length - 2] = n << 3;
+    let a = 1732584193, b = -271733879, c = -1732584194, d = 271733878;
+    for (let i = 0; i < words.length; i += 16) {
+      const oa = a, ob = b, oc = c, od = d;
+      a = ff(a, b, c, d, words[i + 0], 7, -680876936); d = ff(d, a, b, c, words[i + 1], 12, -389564586);
+      c = ff(c, d, a, b, words[i + 2], 17, 606105819); b = ff(b, c, d, a, words[i + 3], 22, -1044525330);
+      a = ff(a, b, c, d, words[i + 4], 7, -176418897); d = ff(d, a, b, c, words[i + 5], 12, 1200080426);
+      c = ff(c, d, a, b, words[i + 6], 17, -1473231341); b = ff(b, c, d, a, words[i + 7], 22, -45705983);
+      a = ff(a, b, c, d, words[i + 8], 7, 1770035416); d = ff(d, a, b, c, words[i + 9], 12, -1958414417);
+      c = ff(c, d, a, b, words[i + 10], 17, -42063); b = ff(b, c, d, a, words[i + 11], 22, -1990404162);
+      a = ff(a, b, c, d, words[i + 12], 7, 1804603682); d = ff(d, a, b, c, words[i + 13], 12, -40341101);
+      c = ff(c, d, a, b, words[i + 14], 17, -1502002290); b = ff(b, c, d, a, words[i + 15], 22, 1236535329);
+      a = gg(a, b, c, d, words[i + 1], 5, -165796510); d = gg(d, a, b, c, words[i + 6], 9, -1069501632);
+      c = gg(c, d, a, b, words[i + 11], 14, 643717713); b = gg(b, c, d, a, words[i + 0], 20, -373897302);
+      a = gg(a, b, c, d, words[i + 5], 5, -701558691); d = gg(d, a, b, c, words[i + 10], 9, 38016083);
+      c = gg(c, d, a, b, words[i + 15], 14, -660478335); b = gg(b, c, d, a, words[i + 4], 20, -405537848);
+      a = gg(a, b, c, d, words[i + 9], 5, 568446438); d = gg(d, a, b, c, words[i + 14], 9, -1019803690);
+      c = gg(c, d, a, b, words[i + 3], 14, -187363961); b = gg(b, c, d, a, words[i + 8], 20, 1163531501);
+      a = gg(a, b, c, d, words[i + 13], 5, -1444681467); d = gg(d, a, b, c, words[i + 2], 9, -51403784);
+      c = gg(c, d, a, b, words[i + 7], 14, 1735328473); b = gg(b, c, d, a, words[i + 12], 20, -1926607734);
+      a = hh(a, b, c, d, words[i + 5], 4, -378558); d = hh(d, a, b, c, words[i + 8], 11, -2022574463);
+      c = hh(c, d, a, b, words[i + 11], 16, 1839030562); b = hh(b, c, d, a, words[i + 14], 23, -35309556);
+      a = hh(a, b, c, d, words[i + 1], 4, -1530992060); d = hh(d, a, b, c, words[i + 4], 11, 1272893353);
+      c = hh(c, d, a, b, words[i + 7], 16, -155497632); b = hh(b, c, d, a, words[i + 10], 23, -1094730640);
+      a = hh(a, b, c, d, words[i + 13], 4, 681279174); d = hh(d, a, b, c, words[i + 0], 11, -358537222);
+      c = hh(c, d, a, b, words[i + 3], 16, -722521979); b = hh(b, c, d, a, words[i + 6], 23, 76029189);
+      a = hh(a, b, c, d, words[i + 9], 4, -640364487); d = hh(d, a, b, c, words[i + 12], 11, -421815835);
+      c = hh(c, d, a, b, words[i + 15], 16, 530742520); b = hh(b, c, d, a, words[i + 2], 23, -995338651);
+      a = ii(a, b, c, d, words[i + 0], 6, -198630844); d = ii(d, a, b, c, words[i + 7], 10, 1126891415);
+      c = ii(c, d, a, b, words[i + 14], 15, -1416354905); b = ii(b, c, d, a, words[i + 5], 21, -57434055);
+      a = ii(a, b, c, d, words[i + 12], 6, 1700485571); d = ii(d, a, b, c, words[i + 3], 10, -1894986606);
+      c = ii(c, d, a, b, words[i + 10], 15, -1051523); b = ii(b, c, d, a, words[i + 1], 21, -2054922799);
+      a = ii(a, b, c, d, words[i + 8], 6, 1873313359); d = ii(d, a, b, c, words[i + 15], 10, -30611744);
+      c = ii(c, d, a, b, words[i + 6], 15, -1560198380); b = ii(b, c, d, a, words[i + 13], 21, 1309151649);
+      a = ii(a, b, c, d, words[i + 4], 6, -145523070); d = ii(d, a, b, c, words[i + 11], 10, -1120210379);
+      c = ii(c, d, a, b, words[i + 2], 15, 718787259); b = ii(b, c, d, a, words[i + 9], 21, -343485551);
+      a = (a + oa) | 0; b = (b + ob) | 0; c = (c + oc) | 0; d = (d + od) | 0;
+    }
+    const hex = "0123456789abcdef";
+    let out = "";
+    for (const v of [a, b, c, d]) {
+      for (let j = 0; j < 4; j++) {
+        const byte = (v >>> (j * 8)) & 0xff;
+        out += hex[byte >>> 4] + hex[byte & 0x0f];
+      }
+    }
+    return out;
+  }
+
+  function getJmSliceCount(imgUrl) {
+    if (!imgUrl) return 0;
+    const m = imgUrl.match(/\/media\/photos\/(\d+)\/([^/?#.]+)\.(webp|jpg|jpeg|png)/i);
+    if (!m) return 0;
+    const aid = parseInt(m[1], 10);
+    const pageStr = m[2];
+    if (!aid || aid < 220980) return 0;
+    if (aid <= 268850) return 10;
+    const h = md5Hex(String(aid) + pageStr);
+    const code = h.charCodeAt(31);
+    return aid <= 421925 ? (code % 10) * 2 + 2 : (code % 8) * 2 + 2;
+  }
+
+  function drawScaledToJpegDataUrl(sourceDrawable, srcW, srcH, maxSide = 1650) {
+    let dstW = srcW;
+    let dstH = srcH;
+    // Keep tall webtoons crisp vertically while capping width/single-page resolution
+    if (srcH <= srcW * 2.2 && Math.max(srcW, srcH) > maxSide) {
+      const ratio = maxSide / Math.max(srcW, srcH);
+      dstW = Math.round(srcW * ratio);
+      dstH = Math.round(srcH * ratio);
+    } else if (srcW > 1280) {
+      const ratio = 1280 / srcW;
+      dstW = 1280;
+      dstH = Math.round(srcH * ratio);
+    }
+    const c = document.createElement("canvas");
+    c.width = Math.max(1, dstW);
+    c.height = Math.max(1, dstH);
+    const ctx = c.getContext("2d");
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, c.width, c.height);
+    ctx.drawImage(sourceDrawable, 0, 0, c.width, c.height);
+    return c.toDataURL("image/jpeg", 0.88);
+  }
+
+  function loadImageFromDataUrl(dataUrl) {
+    return new Promise((resolve, reject) => {
+      const im = new Image();
+      im.onload = () => resolve(im);
+      im.onerror = () => reject(new Error("Failed to decode fetched image"));
+      im.src = dataUrl;
+    });
+  }
+
+  function findBestImgUrl(el) {
+    if (!el) return "";
+    if (el.tagName === "IMG") {
+      return (
+        el.dataset.original ||
+        el.dataset.src ||
+        el.dataset.lazySrc ||
+        el.currentSrc ||
+        el.src ||
+        ""
+      );
+    }
+    if (el.parentElement) {
+      const sibImg = el.parentElement.querySelector("img");
+      if (sibImg) return findBestImgUrl(sibImg);
+    }
+    return "";
+  }
+
+  async function captureComicElementBase64(el) {
+    // 1. Direct <canvas> export (fast path for JMComic unscrambled canvas when CORS-clean)
+    if (el.tagName === "CANVAS") {
+      if (el.width >= 160 && el.height >= 160) {
+        try {
+          return drawScaledToJpegDataUrl(el, el.width, el.height);
+        } catch (_taintedErr) {
+          // Fall through to background CORS-free fetch + unscrambler!
+        }
+      }
+    }
+
+    // 2. Direct <img> export when already loaded & CORS-clean
+    if (el.tagName === "IMG") {
+      if (!el.complete && el.decode) {
+        try { await el.decode(); } catch (_e) {}
+      }
+      if (el.naturalWidth >= 160 && el.naturalHeight >= 160) {
+        try {
+          return drawScaledToJpegDataUrl(el, el.naturalWidth, el.naturalHeight);
+        } catch (_taintedErr) {
+          // Cross-origin <img> -> fetch via background Service Worker
+        }
+      }
+    }
+
+    // 3. Cross-origin / anti-hotlink fetch via background Service Worker + JMComic MD5 slice unscrambler
+    const imgUrl = findBestImgUrl(el);
+    if (!imgUrl || imgUrl.startsWith("data:")) {
+      if (imgUrl && imgUrl.startsWith("data:")) return imgUrl;
+      throw new Error("无法获取漫画图片地址");
+    }
+
+    const bgResp = await new Promise((resolve) => {
+      chrome.runtime.sendMessage(
+        { type: "RWKV_FETCH_IMAGE_BASE64", url: imgUrl, referrer: location.href },
+        (r) => resolve(r)
+      );
+    });
+    if (!bgResp || !bgResp.ok || !bgResp.dataUrl) {
+      throw new Error((bgResp && bgResp.error) || "跨域图片拉取失败");
+    }
+
+    const rawImg = await loadImageFromDataUrl(bgResp.dataUrl);
+    const w = rawImg.naturalWidth;
+    const h = rawImg.naturalHeight;
+    const slices = el.tagName === "CANVAS" || imgUrl.includes("/media/photos/") ? getJmSliceCount(imgUrl) : 0;
+    if (slices > 1) {
+      const unCanvas = document.createElement("canvas");
+      unCanvas.width = w;
+      unCanvas.height = h;
+      const uCtx = unCanvas.getContext("2d");
+      const rem = h % slices;
+      for (let i = 0; i < slices; i++) {
+        let sliceH = Math.floor(h / slices);
+        const sy = h - sliceH * (i + 1) - rem;
+        let dy = sliceH * i;
+        if (i === 0) sliceH += rem;
+        else dy += rem;
+        uCtx.drawImage(rawImg, 0, sy, w, sliceH, 0, dy, w, sliceH);
+      }
+      return drawScaledToJpegDataUrl(unCanvas, w, h);
+    }
+    return drawScaledToJpegDataUrl(rawImg, w, h);
+  }
+
+  function resolveComicTarget(el) {
+    if (!el || el.nodeType !== Node.ELEMENT_NODE) return null;
+    if (el.tagName === "IMG" && el.parentElement) {
+      // If JMComic rendered a visible sibling <canvas> for this hidden/0x0 <img>, target the visible <canvas>!
+      const sibCanvas = el.parentElement.querySelector("canvas");
+      if (sibCanvas && sibCanvas.offsetWidth >= 260 && sibCanvas.offsetHeight >= 320) {
+        return sibCanvas;
+      }
+    }
+    if (el.tagName !== "IMG" && el.tagName !== "CANVAS") return null;
+    return el;
+  }
+
+  function isEligibleComicElement(rawEl) {
+    const el = resolveComicTarget(rawEl);
+    if (!el) return false;
+    if (el.closest("nav, header, footer, [data-rwkv-trans='1']")) return false;
+    const rect = el.getBoundingClientRect();
+    const w = rect.width || el.offsetWidth || 0;
+    const h = rect.height || el.offsetHeight || 0;
+    if (w < 260 || h < 330) return false;
+    if (w * h < 110000) return false;
+    return true;
+  }
+
+  function syncMangaLayerGeometry(el, layerEl) {
+    if (!el || !layerEl || !el.parentElement) return;
+    layerEl.style.left = `${el.offsetLeft}px`;
+    layerEl.style.top = `${el.offsetTop}px`;
+    layerEl.style.width = `${el.offsetWidth}px`;
+    layerEl.style.height = `${el.offsetHeight}px`;
+  }
+
+  function renderMangaBubblesOverlay(el, bubbles) {
+    const parent = el.parentElement;
+    if (!parent) return null;
+    const pStyle = window.getComputedStyle(parent);
+    if (pStyle.position === "static") {
+      parent.style.position = "relative";
+    }
+
+    const oldState = mangaStates.get(el);
+    if (oldState && oldState.layerEl) {
+      oldState.layerEl.remove();
+      mangaLayersSet.delete(oldState.layerEl);
+    }
+    if (oldState && oldState.resizeObs) {
+      oldState.resizeObs.disconnect();
+    }
+
+    const layer = document.createElement("div");
+    layer.className = "rwkv-manga-layer";
+    layer.setAttribute("data-rwkv-trans", "1");
+    syncMangaLayerGeometry(el, layer);
+
+    const dispW = Math.max(280, el.offsetWidth || 600);
+    const dispH = Math.max(360, el.offsetHeight || 850);
+
+    for (const b of bubbles) {
+      const text = (b.translation || "").trim();
+      if (!text) continue;
+      const [x1p, y1p, x2p, y2p] = b.box_pct;
+      const wp = Math.max(3.0, x2p - x1p);
+      const hp = Math.max(3.0, y2p - y1p);
+      const boxPxW = (wp / 100.0) * dispW;
+      const boxPxH = (hp / 100.0) * dispH;
+
+      const bDiv = document.createElement("div");
+      const useVertical = Boolean(b.vertical) && boxPxH / Math.max(1, boxPxW) >= 1.75 && boxPxW < 84;
+      bDiv.className = useVertical ? "rwkv-manga-bubble rwkv-manga-vertical" : "rwkv-manga-bubble";
+      bDiv.style.left = `${Math.max(0, x1p - 0.35)}%`;
+      bDiv.style.top = `${Math.max(0, y1p - 0.35)}%`;
+      bDiv.style.width = `${Math.min(100 - x1p, wp + 0.7)}%`;
+      bDiv.style.height = `${Math.min(100 - y1p, hp + 0.7)}%`;
+
+      const charCount = Math.max(1, text.length);
+      const estFont = Math.sqrt((boxPxW * boxPxH) / charCount) * 0.74;
+      const fontPx = Math.max(11, Math.min(20, Math.round(estFont)));
+      bDiv.style.fontSize = `${fontPx}px`;
+      bDiv.title = `原文: ${b.src_text} (悬停透视原图)`;
+      bDiv.textContent = text;
+      layer.appendChild(bDiv);
+    }
+
+    parent.appendChild(layer);
+    mangaLayersSet.add(layer);
+
+    const ro = new ResizeObserver(() => syncMangaLayerGeometry(el, layer));
+    ro.observe(el);
+    return { layerEl: layer, resizeObs: ro };
+  }
+
+  function dataUrlToBlobUrl(dataUrl) {
+    const comma = dataUrl.indexOf(",");
+    const meta = dataUrl.slice(0, comma);
+    const b64 = dataUrl.slice(comma + 1);
+    const mimeMatch = meta.match(/data:([^;]+)/);
+    const mime = mimeMatch ? mimeMatch[1] : "image/jpeg";
+    const bin = atob(b64);
+    const arr = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+    return URL.createObjectURL(new Blob([arr], { type: mime }));
+  }
+
+  function drawDataUrlOntoCanvas(canvasEl, srcUrl) {
+    return new Promise((resolve, reject) => {
+      const im = new Image();
+      im.onload = () => {
+        try {
+          const ctx = canvasEl.getContext("2d");
+          ctx.clearRect(0, 0, canvasEl.width, canvasEl.height);
+          ctx.drawImage(im, 0, 0, canvasEl.width, canvasEl.height);
+          resolve();
+        } catch (e) {
+          reject(e);
+        }
+      };
+      im.onerror = () => reject(new Error("Canvas image decode failed"));
+      im.src = srcUrl;
+    });
+  }
+
+  async function applyBakedComicReplacement(el, origCapturedDataUrl, translatedDataUrl) {
+    if (el.tagName === "IMG") {
+      const origSrc = el.getAttribute("src") || el.src || "";
+      const origSrcset = el.getAttribute("srcset") || "";
+      const blobUrl = dataUrlToBlobUrl(translatedDataUrl);
+      el.dataset.rwkvMangaSwapping = "1";
+      if (origSrcset) el.removeAttribute("srcset");
+      el.src = blobUrl;
+      setTimeout(() => { delete el.dataset.rwkvMangaSwapping; }, 80);
+      return {
+        mode: "baked_img",
+        origSrc,
+        origSrcset,
+        translatedBlobUrl: blobUrl
+      };
+    }
+    if (el.tagName === "CANVAS") {
+      const blobUrl = dataUrlToBlobUrl(translatedDataUrl);
+      await drawDataUrlOntoCanvas(el, blobUrl);
+      return {
+        mode: "baked_canvas",
+        origCanvasDataUrl: origCapturedDataUrl,
+        translatedBlobUrl: blobUrl
+      };
+    }
+    return null;
+  }
+
+  async function setComicRawPeekState(el, st, showRaw) {
+    if (!st) return;
+    if (st.mode === "baked_img" && el.tagName === "IMG") {
+      el.dataset.rwkvMangaSwapping = "1";
+      if (showRaw) {
+        if (st.origSrcset) el.setAttribute("srcset", st.origSrcset);
+        el.src = st.origSrc;
+      } else {
+        if (st.origSrcset) el.removeAttribute("srcset");
+        el.src = st.translatedBlobUrl;
+      }
+      setTimeout(() => { delete el.dataset.rwkvMangaSwapping; }, 80);
+    } else if (st.mode === "baked_canvas" && el.tagName === "CANVAS") {
+      const targetUrl = showRaw ? st.origCanvasDataUrl : st.translatedBlobUrl;
+      if (targetUrl) await drawDataUrlOntoCanvas(el, targetUrl);
+    } else if (st.layerEl) {
+      st.layerEl.classList.toggle("rwkv-manga-raw-peek", showRaw);
+    }
+  }
+
+  function cleanupSingleMangaState(el) {
+    const st = mangaStates.get(el);
+    if (!st) return;
+    if (st.mode === "baked_img" && el.tagName === "IMG") {
+      el.dataset.rwkvMangaSwapping = "1";
+      if (st.origSrcset) el.setAttribute("srcset", st.origSrcset);
+      if (st.origSrc) el.src = st.origSrc;
+      setTimeout(() => { delete el.dataset.rwkvMangaSwapping; }, 80);
+    } else if (st.mode === "baked_canvas" && el.tagName === "CANVAS" && st.origCanvasDataUrl) {
+      drawDataUrlOntoCanvas(el, st.origCanvasDataUrl).catch(() => {});
+    }
+    if (st.translatedBlobUrl) {
+      try { URL.revokeObjectURL(st.translatedBlobUrl); } catch (_e) {}
+    }
+    if (st.resizeObs) st.resizeObs.disconnect();
+    if (st.layerEl) {
+      st.layerEl.remove();
+      mangaLayersSet.delete(st.layerEl);
+    }
+    mangaStates.delete(el);
+  }
+
+  async function processSingleMangaElement(rawEl, showToastOnDone = false) {
+    const el = resolveComicTarget(rawEl);
+    if (!el) return;
+    const existing = mangaStates.get(el);
+    if (existing && (existing.status === "loading" || existing.status === "done")) {
+      if (existing.status === "done" && showToastOnDone) {
+        existing.rawPeek = !existing.rawPeek;
+        await setComicRawPeekState(el, existing, existing.rawPeek);
+        updateHoverPillLabel(el);
+      }
+      return;
+    }
+
+    mangaStates.set(el, { status: "loading", layerEl: null, resizeObs: null, rawPeek: false });
+    updateHoverPillLabel(el);
+    if (showToastOnDone) showStatusToast("RWKV 漫译：正在像素擦字并原位镶字...");
+
+    try {
+      const b64 = await captureComicElementBase64(el);
+      const resp = await new Promise((resolve) => {
+        chrome.runtime.sendMessage(
+          {
+            type: "RWKV_TRANSLATE_MANGA_IMAGE",
+            imageBase64: b64,
+            domainHint: location.hostname,
+            prevContext: recentJaContext.slice(-2)
+          },
+          (r) => resolve(r)
+        );
+      });
+      if (!resp || !resp.ok || !resp.data) {
+        throw new Error((resp && resp.error) || "网关请求失败");
+      }
+      const bubbles = resp.data.bubbles || [];
+      for (const b of bubbles) {
+        if (b.route === "ja" && b.src_text && b.translation) {
+          recentJaContext.push({ src: b.src_text, tgt: b.translation });
+          if (recentJaContext.length > 10) recentJaContext.shift();
+        }
+      }
+
+      let stateObj = {
+        status: "done",
+        bubblesCount: bubbles.length,
+        layerEl: null,
+        resizeObs: null,
+        rawPeek: false
+      };
+
+      if (bubbles.length > 0 && resp.data.translated_image_data_url) {
+        const baked = await applyBakedComicReplacement(el, b64, resp.data.translated_image_data_url);
+        if (baked) {
+          Object.assign(stateObj, baked);
+        } else {
+          const rendered = renderMangaBubblesOverlay(el, bubbles);
+          stateObj.layerEl = rendered.layerEl;
+          stateObj.resizeObs = rendered.resizeObs;
+        }
+      } else if (bubbles.length > 0) {
+        const rendered = renderMangaBubblesOverlay(el, bubbles);
+        stateObj.layerEl = rendered.layerEl;
+        stateObj.resizeObs = rendered.resizeObs;
+      }
+
+      mangaStates.set(el, stateObj);
+      updateHoverPillLabel(el);
+      if (showToastOnDone) {
+        showStatusToast(
+          bubbles.length > 0
+            ? `RWKV 镶字替换完成：${bubbles.length} 个气泡 (${Math.round(resp.data.elapsed_ms || 0)}ms)`
+            : "未检测到对白气泡"
+        );
+      }
+    } catch (err) {
+      mangaStates.delete(el);
+      updateHoverPillLabel(el);
+      if (showToastOnDone) showStatusToast(`漫译失败: ${err.message || err}`);
+    }
+  }
+
+  function pumpMangaQueue() {
+    while (activeMangaJobs < MAX_CONCURRENT_MANGA && mangaQueue.length > 0) {
+      const nextEl = mangaQueue.shift();
+      const st = mangaStates.get(nextEl);
+      if (st && (st.status === "loading" || st.status === "done")) continue;
+      activeMangaJobs += 1;
+      processSingleMangaElement(nextEl, false).finally(() => {
+        activeMangaJobs -= 1;
+        pumpMangaQueue();
+      });
+    }
+  }
+
+  function enqueueMangaElement(rawEl) {
+    const el = resolveComicTarget(rawEl);
+    if (!el || !isEligibleComicElement(el)) return;
+    const st = mangaStates.get(el);
+    if (st && (st.status === "loading" || st.status === "done")) return;
+    if (!mangaQueue.includes(el)) {
+      mangaQueue.push(el);
+      pumpMangaQueue();
+    }
+  }
+
+  function startMangaPageTranslation() {
+    if (mangaPageActive) return;
+    mangaPageActive = true;
+    showStatusToast("RWKV 生肉漫画自动嵌字已开启 (滚动自动预加载)");
+
+    mangaObserver = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (entry.isIntersecting) {
+            mangaObserver.unobserve(entry.target);
+            enqueueMangaElement(entry.target);
+          }
+        }
+      },
+      { rootMargin: "1500px 0px" }
+    );
+
+    document.querySelectorAll("img, canvas").forEach((el) => {
+      if (isEligibleComicElement(el)) mangaObserver.observe(resolveComicTarget(el));
+    });
+
+    mangaMutationObs = new MutationObserver((mutations) => {
+      if (!mangaPageActive) return;
+      for (const m of mutations) {
+        for (const node of m.addedNodes) {
+          if (node.nodeType !== Node.ELEMENT_NODE) continue;
+          if (node.getAttribute && node.getAttribute("data-rwkv-trans") === "1") continue;
+          if ((node.tagName === "IMG" || node.tagName === "CANVAS") && isEligibleComicElement(node)) {
+            mangaObserver.observe(resolveComicTarget(node));
+          } else if (node.querySelectorAll) {
+            node.querySelectorAll("img, canvas").forEach((sub) => {
+              if (isEligibleComicElement(sub)) mangaObserver.observe(resolveComicTarget(sub));
+            });
+          }
+        }
+      }
+    });
+    mangaMutationObs.observe(document.body, { childList: true, subtree: true });
+  }
+
+  function stopMangaPageTranslation() {
+    mangaPageActive = false;
+    mangaQueue.length = 0;
+    if (mangaObserver) {
+      mangaObserver.disconnect();
+      mangaObserver = null;
+    }
+    if (mangaMutationObs) {
+      mangaMutationObs.disconnect();
+      mangaMutationObs = null;
+    }
+    for (const layer of mangaLayersSet) {
+      layer.remove();
+    }
+    mangaLayersSet.clear();
+    document.querySelectorAll("img, canvas").forEach((el) => cleanupSingleMangaState(el));
+    if (hoveredComicEl) updateHoverPillLabel(hoveredComicEl);
+    showStatusToast("RWKV 生肉漫画自动镶字已关闭（已恢复原图）");
+  }
+
+  // Catch lazy-loaded comic <img> strips below the fold as soon as their image bytes finish loading
+  document.addEventListener(
+    "load",
+    (e) => {
+      if (!mangaPageActive || !mangaObserver) return;
+      const t = e.target;
+      if (!t || (t.tagName !== "IMG" && t.tagName !== "CANVAS")) return;
+      if (t.dataset && t.dataset.rwkvMangaSwapping === "1") return;
+      if (mangaStates.has(t)) return;
+      if (isEligibleComicElement(t)) {
+        mangaObserver.observe(resolveComicTarget(t));
+      }
+    },
+    true
+  );
+
+  function toggleMangaPageTranslation() {
+    if (mangaPageActive) stopMangaPageTranslation();
+    else startMangaPageTranslation();
+  }
+
+  // Shared floating hover pill ("漫译") anchored to large comic images / canvases without mutating host DOM
+  let hoverPillEl = null;
+  let hoveredComicEl = null;
+
+  function updateHoverPillLabel(el) {
+    if (!hoverPillEl || hoveredComicEl !== el) return;
+    const st = mangaStates.get(el);
+    if (!st) {
+      hoverPillEl.textContent = "漫译";
+    } else if (st.status === "loading") {
+      hoverPillEl.textContent = "嵌字中...";
+    } else if (st.status === "done") {
+      hoverPillEl.textContent = st.rawPeek ? "显示嵌字" : `看原图 (${st.bubblesCount || 0})`;
+    }
+  }
+
+  function ensureHoverPill() {
+    if (hoverPillEl) return hoverPillEl;
+    hoverPillEl = document.createElement("button");
+    hoverPillEl.className = "rwkv-manga-hover-pill";
+    hoverPillEl.setAttribute("data-rwkv-trans", "1");
+    hoverPillEl.style.display = "none";
+    hoverPillEl.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (hoveredComicEl) {
+        processSingleMangaElement(hoveredComicEl, true);
+      }
+    });
+    document.body.appendChild(hoverPillEl);
+    return hoverPillEl;
+  }
+
+  document.addEventListener("mousemove", (e) => {
+    if (!mangaHoverEnabled) {
+      if (hoverPillEl) hoverPillEl.style.display = "none";
+      return;
+    }
+    if (hoverPillEl && hoverPillEl.contains(e.target)) return;
+    let cand = e.target;
+    if (cand && cand.classList && cand.classList.contains("rwkv-manga-bubble")) {
+      return;
+    }
+    let comicEl = resolveComicTarget(cand);
+    // Some comic viewers place a transparent click-next overlay <div> on top of <img>/<canvas>
+    if (!comicEl && document.elementsFromPoint) {
+      for (const under of document.elementsFromPoint(e.clientX, e.clientY)) {
+        if (under.tagName === "IMG" || under.tagName === "CANVAS") {
+          comicEl = resolveComicTarget(under);
+          if (comicEl && isEligibleComicElement(comicEl)) break;
+        }
+      }
+    }
+    if (comicEl && isEligibleComicElement(comicEl)) {
+      const rect = comicEl.getBoundingClientRect();
+      if (rect.bottom > 40 && rect.top < window.innerHeight - 40) {
+        hoveredComicEl = comicEl;
+        const pill = ensureHoverPill();
+        updateHoverPillLabel(comicEl);
+        pill.style.top = `${Math.max(10, rect.top + 10)}px`;
+        pill.style.left = `${Math.min(window.innerWidth - 95, Math.max(10, rect.right - 86))}px`;
+        pill.style.display = "block";
+        return;
+      }
+    }
+    if (hoverPillEl) hoverPillEl.style.display = "none";
+    hoveredComicEl = null;
+  }, { passive: true });
 
   document.addEventListener("mousedown", (e) => {
     if (quickBtnEl && !quickBtnEl.contains(e.target)) {
@@ -605,6 +1263,46 @@
     }, 20);
   });
 
+  let lastContextTarget = null;
+  let lastContextX = 0;
+  let lastContextY = 0;
+  document.addEventListener(
+    "contextmenu",
+    (e) => {
+      lastContextTarget = e.target;
+      lastContextX = e.clientX || 0;
+      lastContextY = e.clientY || 0;
+    },
+    true
+  );
+
+  function findComicElementForContextAction(srcUrl) {
+    if (srcUrl) {
+      for (const img of document.querySelectorAll("img")) {
+        if ((img.currentSrc && img.currentSrc === srcUrl) || (img.src && img.src === srcUrl)) {
+          const resolved = resolveComicTarget(img);
+          if (resolved) return resolved;
+        }
+      }
+    }
+    if (lastContextTarget) {
+      const direct = resolveComicTarget(lastContextTarget);
+      if (direct && isEligibleComicElement(direct)) return direct;
+      if (document.elementsFromPoint) {
+        for (const under of document.elementsFromPoint(lastContextX, lastContextY)) {
+          if (under.tagName === "IMG" || under.tagName === "CANVAS") {
+            const r = resolveComicTarget(under);
+            if (r && isEligibleComicElement(r)) return r;
+          }
+        }
+      }
+    }
+    if (hoveredComicEl && isEligibleComicElement(hoveredComicEl)) {
+      return hoveredComicEl;
+    }
+    return null;
+  }
+
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     if (msg.type === "RWKV_SMART_ALT_A") {
       handleSmartAltA();
@@ -616,28 +1314,51 @@
         togglePageTranslation();
       }
       sendResponse({ active: pageActive });
+    } else if (msg.type === "RWKV_TOGGLE_MANGA_PAGE") {
+      const now = Date.now();
+      if (now - lastActionTs >= 300) {
+        lastActionTs = now;
+        toggleMangaPageTranslation();
+      }
+      sendResponse({ mangaActive: mangaPageActive });
+    } else if (msg.type === "RWKV_TRANSLATE_SINGLE_IMAGE") {
+      const targetComic = findComicElementForContextAction(msg.srcUrl || "");
+      if (targetComic) {
+        processSingleMangaElement(targetComic, true);
+      } else {
+        toggleMangaPageTranslation();
+      }
+      sendResponse({ ok: true });
     } else if (msg.type === "RWKV_UPDATE_PREFS") {
       if (msg.displayMode) setDisplayMode(msg.displayMode);
       if (typeof msg.selectionIcon === "boolean") {
         selectionIconEnabled = msg.selectionIcon;
         if (!selectionIconEnabled) removeQuickBtn();
       }
+      if (typeof msg.mangaHoverBtn === "boolean") {
+        mangaHoverEnabled = msg.mangaHoverBtn;
+        if (!mangaHoverEnabled && hoverPillEl) hoverPillEl.style.display = "none";
+      }
       sendResponse({ ok: true });
     } else if (msg.type === "RWKV_GET_STATE") {
-      sendResponse({ active: pageActive });
+      sendResponse({ active: pageActive, mangaActive: mangaPageActive });
     }
   });
 
   // Initialize user preferences & per-domain auto-translate (including SPA URL navigation)
   function checkAutoTranslateForCurrentPage() {
-    chrome.storage.local.get({ autoDomains: [], displayMode: "bilingual", selectionIcon: true }, (cfg) => {
-      currentDisplayMode = cfg.displayMode === "replace" ? "replace" : "bilingual";
-      selectionIconEnabled = cfg.selectionIcon !== false;
-      const host = (location.hostname || "").toLowerCase();
-      if (host && Array.isArray(cfg.autoDomains) && cfg.autoDomains.includes(host) && !pageActive) {
-        startPageTranslation();
+    chrome.storage.local.get(
+      { autoDomains: [], displayMode: "bilingual", selectionIcon: true, mangaHoverBtn: true },
+      (cfg) => {
+        currentDisplayMode = cfg.displayMode === "replace" ? "replace" : "bilingual";
+        selectionIconEnabled = cfg.selectionIcon !== false;
+        mangaHoverEnabled = cfg.mangaHoverBtn !== false;
+        const host = (location.hostname || "").toLowerCase();
+        if (host && Array.isArray(cfg.autoDomains) && cfg.autoDomains.includes(host) && !pageActive) {
+          startPageTranslation();
+        }
       }
-    });
+    );
   }
 
   checkAutoTranslateForCurrentPage();
@@ -647,6 +1368,10 @@
     if (location.href !== lastHref) {
       lastHref = location.href;
       recentJaContext.length = 0;
+      if (mangaPageActive) {
+        stopMangaPageTranslation();
+        startMangaPageTranslation();
+      }
       if (pageActive) {
         stopPageTranslation();
         startPageTranslation();
