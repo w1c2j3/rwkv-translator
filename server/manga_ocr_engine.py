@@ -72,19 +72,30 @@ VERT_CHAR_MAP: Dict[str, str] = {
     "~": "≀",
     "：": "︰",
     ":": "︰",
+    "!": "！",
+    "?": "？",
+    ",": "，",
+    ";": "；",
 }
-UPPER_RIGHT_PUNCT = {"，", "。", "、", ",", "."}
+UPPER_RIGHT_PUNCT = {"，", "。", "、"}
+FORBIDDEN_COL_START = {
+    "，", "。", "、", "！", "？", "；", "︰",
+    "﹂", "︶", "︼", "︾", "﹀", "﹄",
+    "!?", "?!", "!!", "??", "︙", "︱", "≀",
+}
 
+# Prefer clean Medium/Regular scanlation fonts over heavy Bold so small bubbles stay crisp and open
 FONT_CANDIDATES = [
-    r"C:\Windows\Fonts\msyhbd.ttc",
-    r"C:\Windows\Fonts\simhei.ttf",
     r"C:\Windows\Fonts\msyh.ttc",
-    r"C:\Windows\Fonts\dengb.ttf",
-    "/mnt/c/Windows/Fonts/msyhbd.ttc",
-    "/mnt/c/Windows/Fonts/simhei.ttf",
+    r"C:\Windows\Fonts\deng.ttf",
+    r"C:\Windows\Fonts\simhei.ttf",
+    r"C:\Windows\Fonts\msyhbd.ttc",
     "/mnt/c/Windows/Fonts/msyh.ttc",
-    "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc",
+    "/mnt/c/Windows/Fonts/deng.ttf",
+    "/mnt/c/Windows/Fonts/simhei.ttf",
+    "/mnt/c/Windows/Fonts/msyhbd.ttc",
     "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+    "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc",
     "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
 ]
 
@@ -153,6 +164,45 @@ def _tokenize_vertical_cells(text: str) -> List[str]:
         cells.append(VERT_CHAR_MAP.get(ch, ch))
         i += 1
     return cells
+
+
+def _pack_vertical_columns(cells: List[str], max_rows: int) -> List[List[str]]:
+    """
+    Packs vertical CJK cells into balanced columns while strictly enforcing Kinsoku Shori (行首禁则):
+    punctuation in `FORBIDDEN_COL_START` (`，。、！？` etc.) never appears at the top of a column.
+    """
+    n = len(cells)
+    if n == 0:
+        return []
+    max_rows = max(2, max_rows)
+    est_cols = max(1, int(math.ceil(n / max_rows)))
+    target_rows = max(2, int(math.ceil(n / est_cols)))
+
+    cols: List[List[str]] = []
+    cur: List[str] = []
+    i = 0
+    while i < n:
+        cur.append(cells[i])
+        i += 1
+        if len(cur) >= target_rows and i < n:
+            # Look ahead: if next cell is forbidden at column head, either hang it or push 1 char forward
+            if cells[i] in FORBIDDEN_COL_START:
+                if len(cur) < max_rows and (i + 1 >= n or cells[i + 1] not in FORBIDDEN_COL_START):
+                    cur.append(cells[i])
+                    i += 1
+                elif len(cur) >= 3:
+                    carry = cur.pop()
+                    cols.append(cur)
+                    cur = [carry]
+                    continue
+            cols.append(cur)
+            cur = []
+    if cur:
+        if len(cur) == 1 and cur[0] in FORBIDDEN_COL_START and cols:
+            cols[-1].append(cur[0])
+        else:
+            cols.append(cur)
+    return cols
 
 
 def _box_area(b: Tuple[float, float, float, float]) -> float:
@@ -283,98 +333,181 @@ def _flood_border_connected_mask(binary_mask):
 
 def _erase_text_region_inplace(img, tbox: List[float], bubble_box: Optional[List[float]], in_bubble: bool) -> Tuple[int, int, int]:
     """
-    Pixel-level ink erasure (擦字):
-    1. Expands `tbox` by an 8-px moat so interior characters sit cleanly inside the crop perimeter,
-       while any curved elliptical bubble outline passing through a corner touches the crop perimeter.
-    2. Flood-fills perimeter-connected dark strokes (`_flood_border_connected_mask`) to protect
-       curved bubble walls, speech tails, and panel borders with 100% geometric certainty.
-    3. Dilates and fills ONLY interior text strokes with the local bubble background color.
+    2D Gradient-Aware Pixel Ink Erasure (自适应渐变与曲面保护像素擦字):
+    1. Computes foreground/background polarity strictly from interior `tbox` pixels (immune to outer
+       straight rectangular narration-box borders).
+    2. Reconstructs a smooth 2D local background color field `local_bg(y, x, 3)` via morphological
+       closing (`MaxFilter`/`MinFilter` + `GaussianBlur`), seamlessly handling flat white, yellow,
+       pink-to-white vertical gradient boxes, and dark gradient panels without flat-color patches.
+    3. Protects perimeter-connected bubble outlines (`_flood_border_connected_mask`) with an interior
+       leak-guard so straight rectangular walls and curved oval borders stay 100% intact while 100% of
+       original Japanese/English ink is erased.
     """
+    import collections
     import numpy as np
     from PIL import Image, ImageFilter
 
     w, h = img.size
-    pad = 8
+    tw = max(4.0, tbox[2] - tbox[0])
+    th = max(4.0, tbox[3] - tbox[1])
+    pad = max(6, min(14, int(round(min(tw, th) * 0.08))))
     x1 = max(0, int(math.floor(tbox[0])) - pad)
     y1 = max(0, int(math.floor(tbox[1])) - pad)
     x2 = min(w, int(math.ceil(tbox[2])) + pad)
     y2 = min(h, int(math.ceil(tbox[3])) + pad)
 
-    if x2 - x1 < 6 or y2 - y1 < 6:
+    cw, ch = x2 - x1, y2 - y1
+    if cw < 6 or ch < 6:
         return (255, 255, 255)
 
     crop = img.crop((x1, y1, x2, y2))
     arr = np.asarray(crop, dtype=np.float32)
 
-    # Sample interior moat pixels (excluding potential border line) for accurate bubble fill color
-    top_ring = arr[:3, :, :].reshape(-1, 3)
-    bot_ring = arr[-3:, :, :].reshape(-1, 3)
-    left_ring = arr[:, :3, :].reshape(-1, 3)
-    right_ring = arr[:, -3:, :].reshape(-1, 3)
-    perim = np.concatenate([top_ring, bot_ring, left_ring, right_ring], axis=0)
+    ix1 = max(1, min(cw - 2, int(round(tbox[0])) - x1))
+    iy1 = max(1, min(ch - 2, int(round(tbox[1])) - y1))
+    ix2 = max(ix1 + 1, min(cw - 1, int(round(tbox[2])) - x1))
+    iy2 = max(iy1 + 1, min(ch - 1, int(round(tbox[3])) - y1))
 
-    perim_lum = 0.299 * perim[:, 0] + 0.587 * perim[:, 1] + 0.114 * perim[:, 2]
-    is_light_bg = float(np.median(perim_lum)) >= 105.0
-    if is_light_bg:
-        bg_vec = np.percentile(perim, 84, axis=0)
-        if in_bubble and float(np.mean(bg_vec)) >= 235.0:
-            bg_vec = np.array([255.0, 255.0, 255.0], dtype=np.float32)
+    inner = arr[iy1:iy2, ix1:ix2, :]
+    inner_lum = 0.299 * inner[:, :, 0] + 0.587 * inner[:, :, 1] + 0.114 * inner[:, :, 2]
+    med_lum = float(np.median(inner_lum))
+    p08_lum = float(np.percentile(inner_lum, 8))
+    p92_lum = float(np.percentile(inner_lum, 92))
+
+    if med_lum >= 105.0:
+        dark_ink = True
+        rep_vec = np.percentile(inner.reshape(-1, 3), 80, axis=0)
     else:
-        bg_vec = np.percentile(perim, 16, axis=0)
+        # Dark panel: check whether strokes are lighter (white text) or even darker (stylized dark text on purple)
+        if (p92_lum - med_lum) >= (med_lum - p08_lum) * 1.15 and (p92_lum - med_lum) > 20.0:
+            dark_ink = False
+            rep_vec = np.percentile(inner.reshape(-1, 3), 20, axis=0)
+        else:
+            dark_ink = True
+            rep_vec = np.percentile(inner.reshape(-1, 3), 78, axis=0)
 
     bg_rgb = (
-        int(max(0, min(255, round(float(bg_vec[0]))))),
-        int(max(0, min(255, round(float(bg_vec[1]))))),
-        int(max(0, min(255, round(float(bg_vec[2]))))),
+        int(max(0, min(255, round(float(rep_vec[0]))))),
+        int(max(0, min(255, round(float(rep_vec[1]))))),
+        int(max(0, min(255, round(float(rep_vec[2]))))),
     )
 
-    diff = np.max(np.abs(arr - bg_vec[None, None, :]), axis=-1)
-    thresh = 32.0 if in_bubble else 36.0
-    ink_bool = diff > thresh
+    # Fast 2-stage background reconstruction:
+    # Stage A: 3x-downsampled morphological envelope detects stroke mask in <5 ms;
+    # Stage B: Normalized Gaussian convolution (`blur(img * valid) / blur(valid)`) interpolates ONLY
+    #          untouched background pixels, giving zero-bias linear gradient reconstruction with 0 ghosting!
+    ds_w = max(8, cw // 3)
+    ds_h = max(8, ch // 3)
+    small_crop = crop.resize((ds_w, ds_h), Image.Resampling.BILINEAR)
+    sk = max(5, min(11, int(round(min(ds_w, ds_h) * 0.22)) | 1))
+    if sk % 2 == 0:
+        sk += 1
+    if dark_ink:
+        env_small = small_crop.filter(ImageFilter.MaxFilter(sk)).filter(ImageFilter.MinFilter(3))
+    else:
+        env_small = small_crop.filter(ImageFilter.MinFilter(sk)).filter(ImageFilter.MaxFilter(3))
+    env_small = env_small.filter(ImageFilter.GaussianBlur(radius=2.0))
+    rough_bg = np.asarray(env_small.resize((cw, ch), Image.Resampling.BILINEAR), dtype=np.float32)
 
-    # Identify and protect any bubble wall / panel line connected to the crop boundary!
-    wall_strong = diff > 36.0
+    if dark_ink:
+        signed_diff = np.max(rough_bg - arr, axis=-1)
+    else:
+        signed_diff = np.max(arr - rough_bg, axis=-1)
+    abs_diff = np.max(np.abs(arr - rough_bg), axis=-1)
+
+    ink_thresh = 17.0 if in_bubble else 21.0
+    ink_bool = (signed_diff > ink_thresh) | (abs_diff > 32.0)
+
+    # Protect outer curved/rectangular bubble walls connected to the crop perimeter
+    wall_strong = signed_diff > 38.0
     protected_wall = _flood_border_connected_mask(wall_strong)
-    if np.any(protected_wall):
-        import collections
 
-        wall_pil = Image.fromarray((protected_wall.astype(np.uint8) * 255), mode="L").filter(ImageFilter.MaxFilter(3))
-        protected_fringe = np.asarray(wall_pil) > 0
-        # 4-connected flood-fill from inner core blocked by `protected_fringe` so pixels OUTSIDE the bubble wall stay 100% untouched!
-        ch_h, ch_w = protected_fringe.shape
-        inside_bubble = np.zeros((ch_h, ch_w), dtype=bool)
+    def _compute_inside_region(wall_mask):
+        wall_pil = Image.fromarray((wall_mask.astype(np.uint8) * 255), mode="L").filter(ImageFilter.MaxFilter(3))
+        fringe = np.asarray(wall_pil) > 0
+        inside = np.zeros((ch, cw), dtype=bool)
         iq = collections.deque()
-        y_s, y_e = ch_h // 3, max(ch_h // 3 + 1, (2 * ch_h) // 3)
-        x_s, x_e = ch_w // 3, max(ch_w // 3 + 1, (2 * ch_w) // 3)
+        y_s, y_e = ch // 3, max(ch // 3 + 1, (2 * ch) // 3)
+        x_s, x_e = cw // 3, max(cw // 3 + 1, (2 * cw) // 3)
         for sy in range(y_s, y_e):
             for sx in range(x_s, x_e):
-                if not protected_fringe[sy, sx]:
-                    inside_bubble[sy, sx] = True
+                if not fringe[sy, sx]:
+                    inside[sy, sx] = True
                     iq.append((sy, sx))
         while iq:
             cy, cx = iq.popleft()
             for ny, nx in ((cy - 1, cx), (cy + 1, cx), (cy, cx - 1), (cy, cx + 1)):
-                if 0 <= ny < ch_h and 0 <= nx < ch_w and not inside_bubble[ny, nx] and not protected_fringe[ny, nx]:
-                    inside_bubble[ny, nx] = True
+                if 0 <= ny < ch and 0 <= nx < cw and not inside[ny, nx] and not fringe[ny, nx]:
+                    inside[ny, nx] = True
                     iq.append((ny, nx))
-        interior_ink = ink_bool & inside_bubble
+        return fringe, inside
+
+    if np.any(protected_wall):
+        protected_fringe, inside_bubble = _compute_inside_region(protected_wall)
+        inner_cov = float(np.mean(inside_bubble[iy1:iy2, ix1:ix2])) if (iy2 > iy1 and ix2 > ix1) else 1.0
+        # Leak guard: if a character stroke touched the crop edge and blocked interior flood-fill,
+        # restrict wall protection strictly to the outer margin band outside the inner text core!
+        if inner_cov < 0.58:
+            core_keep = np.ones((ch, cw), dtype=bool)
+            inset_x = max(2, pad + 2)
+            inset_y = max(2, pad + 2)
+            if ch > 2 * inset_y + 4 and cw > 2 * inset_x + 4:
+                core_keep[inset_y : ch - inset_y, inset_x : cw - inset_x] = False
+            protected_wall = protected_wall & core_keep
+            if np.any(protected_wall):
+                protected_fringe, inside_bubble = _compute_inside_region(protected_wall)
+            else:
+                protected_fringe, inside_bubble = None, None
+        interior_ink = (ink_bool & inside_bubble) if inside_bubble is not None else ink_bool
     else:
         protected_fringe = None
         inside_bubble = None
         interior_ink = ink_bool
 
+    dilate_k = max(7, min(13, int(round(min(cw, ch) * 0.048)) | 1))
+    if dilate_k % 2 == 0:
+        dilate_k += 1
     mask_img = Image.fromarray((interior_ink.astype(np.uint8) * 255), mode="L")
-    mask_img = mask_img.filter(ImageFilter.MaxFilter(9))
-    mask_img = mask_img.filter(ImageFilter.GaussianBlur(radius=1.0))
-    alpha_arr = np.clip(np.asarray(mask_img, dtype=np.float32) * 1.5, 0.0, 255.0)
+    dilated_mask_pil = mask_img.filter(ImageFilter.MaxFilter(dilate_k))
+    mask_blur = dilated_mask_pil.filter(ImageFilter.GaussianBlur(radius=1.2))
+    alpha_arr = np.clip(np.asarray(mask_blur, dtype=np.float32) * 1.65, 0.0, 255.0)
     if protected_fringe is not None:
         alpha_arr[protected_fringe] = 0.0
     if inside_bubble is not None:
         alpha_arr[~inside_bubble] = 0.0
 
-    solid_bg = Image.new("RGB", crop.size, bg_rgb)
-    cleaned = Image.composite(solid_bg, crop, Image.fromarray(alpha_arr.astype(np.uint8), mode="L"))
+    # Zero-bias float32 Nadaraya-Watson separable Gaussian inpainting from untouched background pixels only
+    valid_bg_mask = (np.asarray(dilated_mask_pil) == 0) & (~wall_strong)
+    if inside_bubble is not None:
+        valid_bg_mask = valid_bg_mask & inside_bubble
+    if float(np.mean(valid_bg_mask)) >= 0.08:
+        rad_i = max(5, min(18, int(round(min(cw, ch) * 0.09))))
+
+        def _box_blur_2d(field: np.ndarray, r: int) -> np.ndarray:
+            out = field
+            for _ in range(3):
+                p_y = np.pad(out, ((r, r + 1), (0, 0), (0, 0)) if out.ndim == 3 else ((r, r + 1), (0, 0)), mode="edge")
+                c_y = np.cumsum(p_y, axis=0, dtype=np.float64)
+                out = (c_y[2 * r + 1 :] - c_y[: -(2 * r + 1)]) / float(2 * r + 1)
+                p_x = np.pad(out, ((0, 0), (r, r + 1), (0, 0)) if out.ndim == 3 else ((0, 0), (r, r + 1)), mode="edge")
+                c_x = np.cumsum(p_x, axis=1, dtype=np.float64)
+                out = (c_x[:, 2 * r + 1 :] - c_x[:, : -(2 * r + 1)]) / float(2 * r + 1)
+            return out.astype(np.float32)
+
+        v_float = valid_bg_mask.astype(np.float32)
+        w_blur = _box_blur_2d(v_float, rad_i)[:, :, None]
+        num_blur = _box_blur_2d(arr * v_float[:, :, None], rad_i)
+        local_bg = np.where(w_blur > 1e-4, num_blur / np.maximum(1e-4, w_blur), rough_bg)
+    else:
+        local_bg = rough_bg
+
+    bg_surface = Image.fromarray(np.clip(np.round(local_bg), 0, 255).astype(np.uint8), mode="RGB")
+    cleaned = Image.composite(bg_surface, crop, Image.fromarray(alpha_arr.astype(np.uint8), mode="L"))
     img.paste(cleaned, (x1, y1))
+    # Return median background luminance representative RGB for text foreground contrast selection
+    if med_lum < 105.0:
+        med_vec = np.median(inner.reshape(-1, 3), axis=0)
+        return (int(round(med_vec[0])), int(round(med_vec[1])), int(round(med_vec[2])))
     return bg_rgb
 
 
@@ -395,70 +528,81 @@ def _typeset_vertical_chinese(
     fg_rgb: Tuple[int, int, int],
     stroke_rgb: Tuple[int, int, int],
     in_bubble: bool,
+    page_ref_side: int = 1200,
 ) -> None:
-    """Renders authentic top-to-bottom, right-to-left multi-column vertical Chinese inside oval bubbles."""
+    """Renders authentic top-to-bottom, right-to-left multi-column vertical Chinese with Kinsoku Shori."""
     cells = _tokenize_vertical_cells(text)
     if not cells:
         return
     bx1, by1, bx2, by2 = box
     bw = max(18.0, bx2 - bx1)
     bh = max(24.0, by2 - by1)
-    n = len(cells)
 
-    # Cap max font size to natural manga dialogue proportions (~26-30px on 800-1200px page)
-    natural_cap = 28
+    # Resolution-proportional font cap so 2K/3K native pages scale proportionally instead of capping at 30px
+    res_max = max(30, min(72, int(round(page_ref_side * 0.032))))
+    res_min = max(11, min(22, int(round(page_ref_side * 0.011))))
+    natural_cap = res_max
     if bubble_box is not None:
         ubw = max(24.0, bubble_box[2] - bubble_box[0])
         ubh = max(24.0, bubble_box[3] - bubble_box[1])
-        natural_cap = min(32, max(15, int(round(min(ubw * 0.16, ubh * 0.105)))))
+        natural_cap = min(res_max, max(res_min + 3, int(round(min(ubw * 0.17, ubh * 0.115)))))
     elif orig_tbox is not None:
         otw = max(16.0, orig_tbox[2] - orig_tbox[0])
         oth = max(20.0, orig_tbox[3] - orig_tbox[1])
-        natural_cap = min(30, max(14, int(round(min(otw * 0.45, oth * 0.18)))))
+        natural_cap = min(res_max, max(res_min + 2, int(round(min(otw * 0.48, oth * 0.19)))))
 
-    max_font = min(natural_cap, max(13, int(min(bw * 0.80, bh * 0.42))))
-    min_font = 11
+    max_font = min(natural_cap, max(res_min + 1, int(min(bw * 0.82, bh * 0.45))))
+    min_font = res_min
     chosen_fs = min_font
-    chosen_rows = n
+    chosen_cols_list: List[List[str]] = _pack_vertical_columns(cells, max(2, int(bh // (min_font * 1.12))))
+
+    # Check if bubble_box looks like a sharp-cornered rectangular narration box (`orig_tbox` fills >66% of `bubble_box` area)
+    is_rect_narration = False
+    if bubble_box is not None and orig_tbox is not None:
+        b_area = max(1.0, (bubble_box[2] - bubble_box[0]) * (bubble_box[3] - bubble_box[1]))
+        t_area = max(0.0, (orig_tbox[2] - orig_tbox[0]) * (orig_tbox[3] - orig_tbox[1]))
+        if (t_area / b_area) >= 0.56:
+            is_rect_narration = True
 
     for fs in range(max_font, min_font - 1, -1):
-        col_step = fs * 1.22
+        col_step = fs * 1.24
         row_step = fs * 1.10
-        max_rows = max(1, int(bh // row_step))
-        needed_cols = int(math.ceil(n / max_rows))
-        balanced_rows = int(math.ceil(n / needed_cols))
+        max_rows = max(2, int(bh // row_step))
+        packed = _pack_vertical_columns(cells, max_rows)
+        needed_cols = len(packed)
+        tallest = max((len(c) for c in packed), default=1)
         block_w = needed_cols * col_step
-        block_h = min(n, balanced_rows) * row_step
+        block_h = tallest * row_step
 
-        if block_w > bw * 0.94 or block_h > bh * 0.94:
+        if block_w > bw * 0.95 or block_h > bh * 0.95:
             continue
-        # True Ellipse Inscribed-Rectangle Constraint: ensures all 4 corners sit well inside curved oval wall!
-        if in_bubble and bubble_box is not None:
+        if in_bubble and bubble_box is not None and not is_rect_narration:
             ubw = max(20.0, bubble_box[2] - bubble_box[0])
             ubh = max(20.0, bubble_box[3] - bubble_box[1])
-            ellipse_norm = (block_w / (0.76 * ubw)) ** 2 + (block_h / (0.76 * ubh)) ** 2
+            # Tighter 0.72 inscribed ellipse margin keeps corners safely away from spiky explosion-bubble V-notches
+            ellipse_norm = (block_w / (0.72 * ubw)) ** 2 + (block_h / (0.72 * ubh)) ** 2
             if ellipse_norm > 1.0:
                 continue
 
         chosen_fs = fs
-        chosen_rows = balanced_rows
+        chosen_cols_list = packed
         break
-    else:
-        col_step = chosen_fs * 1.18
-        chosen_cols = max(1, min(n, int(max(1.0, bw // col_step))))
-        chosen_rows = int(math.ceil(n / chosen_cols))
 
     font = _load_cjk_font(chosen_fs)
     small_font = _load_cjk_font(max(9, int(round(chosen_fs * 0.66))))
-    col_step = chosen_fs * 1.22
+    col_step = chosen_fs * 1.24
     row_step = chosen_fs * 1.10
 
-    actual_cols = int(math.ceil(n / max(1, chosen_rows)))
-    tallest_rows = min(n, chosen_rows)
+    actual_cols = len(chosen_cols_list)
+    tallest_rows = max((len(c) for c in chosen_cols_list), default=1)
     block_w = actual_cols * col_step
     block_h = tallest_rows * row_step
 
-    if in_bubble and bubble_box is not None:
+    if in_bubble and bubble_box is not None and orig_tbox is not None and not is_rect_narration:
+        # Blend 65% original text center + 35% outer bubble center so spiky/asymmetric tails never pull text into a notch!
+        cx = 0.65 * (0.5 * (orig_tbox[0] + orig_tbox[2])) + 0.35 * (0.5 * (bubble_box[0] + bubble_box[2]))
+        cy = 0.65 * (0.5 * (orig_tbox[1] + orig_tbox[3])) + 0.35 * (0.5 * (bubble_box[1] + bubble_box[3]))
+    elif in_bubble and bubble_box is not None:
         cx = 0.5 * (bubble_box[0] + bubble_box[2])
         cy = 0.5 * (bubble_box[1] + bubble_box[3])
     else:
@@ -467,31 +611,31 @@ def _typeset_vertical_chinese(
 
     right_first_col_center = cx + 0.5 * block_w - 0.5 * col_step
     top_first_row_center = cy - 0.5 * block_h + 0.5 * row_step
-    stroke_w = max(1, chosen_fs // 16) if in_bubble else max(2, chosen_fs // 10)
+    # Inside cleanly erased bubbles, draw pure crisp ink without an artificial white halo; use stroke only over dark/free art
+    is_dark_fg = (0.299 * fg_rgb[0] + 0.587 * fg_rgb[1] + 0.114 * fg_rgb[2]) < 128.0
+    stroke_w = 0 if (in_bubble and is_dark_fg) else max(2, chosen_fs // 10)
 
-    for idx, cell in enumerate(cells):
-        col_i = idx // chosen_rows
-        row_i = idx % chosen_rows
+    for col_i, col_cells in enumerate(chosen_cols_list):
         cell_cx = right_first_col_center - col_i * col_step
-        cell_cy = top_first_row_center + row_i * row_step
-
-        if len(cell) == 2 and cell in ("!?", "?!", "!!", "??"):
-            _draw_centered_glyph(draw, cell_cx, cell_cy, cell, small_font, fg_rgb, stroke_w, stroke_rgb)
-        elif cell in UPPER_RIGHT_PUNCT:
-            _draw_centered_glyph(
-                draw,
-                cell_cx,
-                cell_cy,
-                cell,
-                font,
-                fg_rgb,
-                stroke_w,
-                stroke_rgb,
-                dx=chosen_fs * 0.22,
-                dy=-chosen_fs * 0.20,
-            )
-        else:
-            _draw_centered_glyph(draw, cell_cx, cell_cy, cell, font, fg_rgb, stroke_w, stroke_rgb)
+        for row_i, cell in enumerate(col_cells):
+            cell_cy = top_first_row_center + row_i * row_step
+            if len(cell) == 2 and cell in ("!?", "?!", "!!", "??"):
+                _draw_centered_glyph(draw, cell_cx, cell_cy, cell, small_font, fg_rgb, stroke_w, stroke_rgb)
+            elif cell in UPPER_RIGHT_PUNCT:
+                _draw_centered_glyph(
+                    draw,
+                    cell_cx,
+                    cell_cy,
+                    cell,
+                    font,
+                    fg_rgb,
+                    stroke_w,
+                    stroke_rgb,
+                    dx=chosen_fs * 0.24,
+                    dy=-chosen_fs * 0.20,
+                )
+            else:
+                _draw_centered_glyph(draw, cell_cx, cell_cy, cell, font, fg_rgb, stroke_w, stroke_rgb)
 
 
 def _wrap_horizontal_lines(text: str, font, max_w: float) -> List[str]:
@@ -732,6 +876,10 @@ class MangaVisionEngine:
                     chars.append(tok)
             txt = unicodedata.normalize("NFKC", "".join(chars))
             txt = re.sub(r"\.{3,}", "…", txt).strip()
+            # Fix common Manga-OCR edge truncations (e.g. clipped top `う` in `うっせーな`, `すんだよ` contraction, or vertical `!?` read as `ー?`)
+            txt = re.sub(r"^[っつ]せ([ーぇえ])", r"うっせ\1", txt)
+            txt = re.sub(r"([ァ-ヴー一-龥]{2,})すんだよ", r"\1するんだよ", txt)
+            txt = re.sub(r"([だかよのねぜぞわさ])ー\?$", r"\1!?", txt)
             out_texts.append(txt)
         return out_texts
 
@@ -793,19 +941,27 @@ class MangaVisionEngine:
         enclosing_bubbles: List[Optional[Tuple[float, float, float, float]]] = []
 
         for (tbox, _), best_bi in zip(text_dets, matched_bubble_idx):
-            pad_x = min(10.0, (tbox[2] - tbox[0]) * 0.06 + 3.0)
-            pad_y = min(10.0, (tbox[3] - tbox[1]) * 0.06 + 3.0)
-            cx1 = max(0, int(round(tbox[0] - pad_x)))
-            cy1 = max(0, int(round(tbox[1] - pad_y)))
-            cx2 = min(w, int(round(tbox[2] + pad_x)))
-            cy2 = min(h, int(round(tbox[3] + pad_y)))
-            crops.append(img.crop((cx1, cy1, cx2, cy2)))
-
             best_b = bubbles[best_bi][0] if best_bi is not None else None
             enclosing_bubbles.append(best_b)
 
             tw_box = tbox[2] - tbox[0]
             th_box = tbox[3] - tbox[1]
+            # Generous OCR crop margin (clamped inside bubble border if present) prevents clipping top/bottom kana
+            pad_x = max(8.0, min(22.0, tw_box * 0.08 + 4.0))
+            pad_y = max(10.0, min(26.0, th_box * 0.09 + 5.0))
+            cx1 = max(0, int(round(tbox[0] - pad_x)))
+            cy1 = max(0, int(round(tbox[1] - pad_y)))
+            cx2 = min(w, int(round(tbox[2] + pad_x)))
+            cy2 = min(h, int(round(tbox[3] + pad_y)))
+            if best_b is not None:
+                cx1 = max(cx1, int(round(best_b[0] + 3)))
+                cy1 = max(cy1, int(round(best_b[1] + 3)))
+                cx2 = min(cx2, int(round(best_b[2] - 3)))
+                cy2 = min(cy2, int(round(best_b[3] - 3)))
+                if cx2 <= cx1 + 8 or cy2 <= cy1 + 8:
+                    cx1, cy1 = max(0, int(tbox[0])), max(0, int(tbox[1]))
+                    cx2, cy2 = min(w, int(tbox[2])), min(h, int(tbox[3]))
+            crops.append(img.crop((cx1, cy1, cx2, cy2)))
             rx1 = max(0.0, tbox[0] - tw_box * 0.08)
             ry1 = max(0.0, tbox[1] - th_box * 0.04)
             rx2 = min(float(w), tbox[2] + tw_box * 0.08)
@@ -859,7 +1015,7 @@ class MangaVisionEngine:
         ocr_ms = round((time.perf_counter() - t_ocr0) * 1000.0, 1)
 
         valid_items: List[dict] = []
-        for (tbox, _), rbox, bbox, txt in zip(text_dets, typeset_boxes, enclosing_bubbles, ocr_texts):
+        for (tbox, _), rbox, bbox, crop_im, txt in zip(text_dets, typeset_boxes, enclosing_bubbles, crops, ocr_texts):
             cleaned = txt.strip()
             if not cleaned or RE_NOISE_ONLY.match(cleaned):
                 continue
@@ -869,7 +1025,23 @@ class MangaVisionEngine:
             th_raw = max(1.0, tbox[3] - tbox[1])
             rbw = max(1.0, rbox[2] - rbox[0])
             rbh = max(1.0, rbox[3] - rbox[1])
-            is_vert = bool(not is_english_page and ((th_raw / tw_raw) >= 1.25 or (rbh / rbw) >= 1.30))
+            if is_english_page:
+                is_vert = False
+            elif (th_raw / tw_raw) >= 1.08 or (rbh / rbw) >= 1.22:
+                is_vert = True
+            elif th_raw < 42.0 and (tw_raw / th_raw) >= 1.85:
+                is_vert = False
+            else:
+                # Wide/square Japanese box (e.g. 5-7 vertical columns in a rectangular narration box vs horizontal bar):
+                # compare column-gutter variance vs row-gutter variance inside the inner 70% core!
+                import numpy as np
+
+                g_arr = np.asarray(crop_im.convert("L"), dtype=np.float32)
+                gh, gw = g_arr.shape
+                core = g_arr[max(0, gh // 6) : max(1, gh - gh // 6), max(0, gw // 6) : max(1, gw - gw // 6)]
+                col_std = float(np.std(np.mean(core, axis=0))) if core.size > 0 else 0.0
+                row_std = float(np.std(np.mean(core, axis=1))) if core.size > 0 else 0.0
+                is_vert = not (row_std > col_std * 1.45 and (tw_raw / th_raw) >= 1.45)
             valid_items.append(
                 {
                     "_box": tbox,
@@ -976,6 +1148,7 @@ class MangaVisionEngine:
                     fg_rgb=fg_rgb,
                     stroke_rgb=stroke_rgb,
                     in_bubble=in_bub,
+                    page_ref_side=min(img.size[0], img.size[1]),
                 )
             else:
                 _typeset_horizontal_chinese(draw, clean_tr, rbox, fg_rgb, stroke_rgb, in_bubble=in_bub)

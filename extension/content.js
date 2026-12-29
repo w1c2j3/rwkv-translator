@@ -560,11 +560,12 @@
     if (pageActive || mangaPageActive) {
       if (pageActive) stopPageTranslation();
       if (mangaPageActive) stopMangaPageTranslation();
+    } else if (isLikelyMangaReaderPage()) {
+      // On comic/doujinshi viewer pages (e.g. wnacg, 18comic), Alt+A translates the manga images directly
+      // without translating the site's surrounding Chinese navigation chrome into English!
+      startMangaPageTranslation();
     } else {
       startPageTranslation();
-      if (isLikelyMangaReaderPage()) {
-        startMangaPageTranslation();
-      }
     }
   }
 
@@ -703,17 +704,17 @@
     return aid <= 421925 ? (code % 10) * 2 + 2 : (code % 8) * 2 + 2;
   }
 
-  function drawScaledToJpegDataUrl(sourceDrawable, srcW, srcH, maxSide = 1650) {
+  function drawScaledToJpegDataUrl(sourceDrawable, srcW, srcH, maxSide = 2800) {
     let dstW = srcW;
     let dstH = srcH;
-    // Keep tall webtoons crisp vertically while capping width/single-page resolution
-    if (srcH <= srcW * 2.2 && Math.max(srcW, srcH) > maxSide) {
+    // Keep 100% native pixel dimensions for all normal & 2K manga pages (only cap ultra-huge >2800px 4K+ scans)
+    if (srcH <= srcW * 2.4 && Math.max(srcW, srcH) > maxSide) {
       const ratio = maxSide / Math.max(srcW, srcH);
       dstW = Math.round(srcW * ratio);
       dstH = Math.round(srcH * ratio);
-    } else if (srcW > 1280) {
-      const ratio = 1280 / srcW;
-      dstW = 1280;
+    } else if (srcH > srcW * 2.4 && srcW > 2200) {
+      const ratio = 2200 / srcW;
+      dstW = 2200;
       dstH = Math.round(srcH * ratio);
     }
     const c = document.createElement("canvas");
@@ -724,10 +725,10 @@
     ctx.fillRect(0, 0, c.width, c.height);
     ctx.drawImage(sourceDrawable, 0, 0, c.width, c.height);
     try {
-      const webpUrl = c.toDataURL("image/webp", 0.85);
+      const webpUrl = c.toDataURL("image/webp", 0.88);
       if (webpUrl && webpUrl.startsWith("data:image/webp")) return webpUrl;
     } catch (_e) {}
-    return c.toDataURL("image/jpeg", 0.86);
+    return c.toDataURL("image/jpeg", 0.90);
   }
 
   function loadImageFromDataUrl(dataUrl) {
@@ -955,10 +956,19 @@
 
   async function applyBakedComicReplacement(el, origCapturedDataUrl, translatedDataUrl) {
     if (el.tagName === "IMG") {
+      const rect = el.getBoundingClientRect();
+      const renderedW = Math.round(rect.width || el.offsetWidth || 0);
+      const origInlineWidth = el.style.width || "";
+      const origInlineHeight = el.style.height || "";
       const origSrc = el.getAttribute("src") || el.src || "";
       const origSrcset = el.getAttribute("srcset") || "";
       const blobUrl = dataUrlToBlobUrl(translatedDataUrl);
       el.dataset.rwkvMangaSwapping = "1";
+      // Lock exact rendered CSS pixel width so replacing <img src> NEVER shrinks or shifts layout on the page!
+      if (renderedW >= 120) {
+        el.style.width = `${renderedW}px`;
+        if (!origInlineHeight) el.style.height = "auto";
+      }
       if (origSrcset) el.removeAttribute("srcset");
       el.src = blobUrl;
       setTimeout(() => { delete el.dataset.rwkvMangaSwapping; }, 80);
@@ -966,6 +976,8 @@
         mode: "baked_img",
         origSrc,
         origSrcset,
+        origInlineWidth,
+        origInlineHeight,
         translatedBlobUrl: blobUrl
       };
     }
@@ -1008,6 +1020,8 @@
       el.dataset.rwkvMangaSwapping = "1";
       if (st.origSrcset) el.setAttribute("srcset", st.origSrcset);
       if (st.origSrc) el.src = st.origSrc;
+      el.style.width = st.origInlineWidth || "";
+      el.style.height = st.origInlineHeight || "";
       setTimeout(() => { delete el.dataset.rwkvMangaSwapping; }, 80);
     } else if (st.mode === "baked_canvas" && el.tagName === "CANVAS" && st.origCanvasDataUrl) {
       drawDataUrlOntoCanvas(el, st.origCanvasDataUrl).catch(() => {});

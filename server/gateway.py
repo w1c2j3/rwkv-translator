@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
-from data_glossary import DEFAULT_ACADEMIC_GLOSSARY
+from data_glossary import DEFAULT_ACADEMIC_GLOSSARY, DEFAULT_JA_MANGA_GLOSSARY
 from manga_ocr_engine import MangaVisionEngine, decode_data_url_or_base64
 
 GATEWAY_VERSION = "1.2.0"
@@ -219,6 +219,17 @@ def match_glossary_prefix(
 
     if src_label == "English":
         for k, v in DEFAULT_ACADEMIC_GLOSSARY:
+            if len(hits) >= 5:
+                break
+            if k.lower() in seen_keys:
+                continue
+            sp = _term_find_span(k, text)
+            if sp and not _overlaps(sp):
+                hits.append((k, v))
+                seen_keys.add(k.lower())
+                occupied_spans.append(sp)
+    elif src_label == "Japanese":
+        for k, v in DEFAULT_JA_MANGA_GLOSSARY:
             if len(hits) >= 5:
                 break
             if k.lower() in seen_keys:
@@ -996,7 +1007,7 @@ def make_handler(
                     img_qual = 86
 
                 img_sha = hashlib.sha256(img_bytes).hexdigest()
-                cache_tag = f"v12_inpaint_{out_fmt}" if render_image else "v12_boxes"
+                cache_tag = f"v12_hd_scanlation_{out_fmt}" if render_image else "v12_hd_boxes"
                 img_cache_key = f"__manga_img_{cache_tag}__:{img_sha}"
                 cached_img = cache.get(img_cache_key, f"{target_lang}:{src_lang}", custom_gloss)
                 if cached_img is not None:
@@ -1027,25 +1038,56 @@ def make_handler(
 
                 eff_page_lang = "ja" if v_meta.get("lang") == "ja" else "en"
                 eff_route = "ja_acg" if eff_page_lang == "ja" else "en_academic_web"
-                segs = [
-                    {
-                        "id": b["id"],
-                        "text": b["src_text"],
-                        "prev_context": prev_ctx if idx == 0 else None,
-                    }
-                    for idx, b in enumerate(bubbles)
-                ]
                 try:
-                    t_items, mt_ms = translate_segments_core(
-                        client=client,
-                        cache=cache,
-                        segments=segs,
-                        req_route=eff_route,
-                        target_lang=target_lang,
-                        domain_hint=domain_hint,
-                        page_lang=eff_page_lang,
-                        custom_gloss=custom_gloss,
-                    )
+                    if eff_page_lang == "ja" and len(bubbles) <= 16:
+                        # Sequential reading-order dialogue chaining so every bubble sees preceding bubbles' Q&A context!
+                        rolling_ctx = [
+                            c for c in (prev_ctx if isinstance(prev_ctx, list) else [])
+                            if isinstance(c, dict) and c.get("src") and c.get("tgt")
+                        ][-3:]
+                        t_items = []
+                        mt_ms = 0.0
+                        for b in bubbles:
+                            one_seg = [{
+                                "id": b["id"],
+                                "text": b["src_text"],
+                                "prev_context": list(rolling_ctx[-3:]) if rolling_ctx else None,
+                            }]
+                            sub_items, sub_ms = translate_segments_core(
+                                client=client,
+                                cache=cache,
+                                segments=one_seg,
+                                req_route=eff_route,
+                                target_lang=target_lang,
+                                domain_hint=domain_hint,
+                                page_lang=eff_page_lang,
+                                custom_gloss=custom_gloss,
+                            )
+                            mt_ms += sub_ms
+                            tr_one = sub_items[0]
+                            t_items.append(tr_one)
+                            if b["src_text"] and tr_one.get("translation"):
+                                rolling_ctx.append({"src": b["src_text"], "tgt": tr_one["translation"]})
+                        mt_ms = round(mt_ms, 1)
+                    else:
+                        segs = [
+                            {
+                                "id": b["id"],
+                                "text": b["src_text"],
+                                "prev_context": prev_ctx if idx == 0 else None,
+                            }
+                            for idx, b in enumerate(bubbles)
+                        ]
+                        t_items, mt_ms = translate_segments_core(
+                            client=client,
+                            cache=cache,
+                            segments=segs,
+                            req_route=eff_route,
+                            target_lang=target_lang,
+                            domain_hint=domain_hint,
+                            page_lang=eff_page_lang,
+                            custom_gloss=custom_gloss,
+                        )
                 except Exception as e:
                     self._reply_json({"error": f"backend inference error: {e}"}, status=502)
                     return
